@@ -14,7 +14,7 @@ module.exports = {
       package: 'app.kept.proto',
       versionCode: buildNumber,
       adaptiveIcon: {
-        backgroundColor: '#F4EFE6',
+        backgroundColor: '#2F6B4F',
         foregroundImage: './assets/android-icon-foreground.png',
         backgroundImage: './assets/android-icon-background.png',
         monochromeImage: './assets/android-icon-monochrome.png',

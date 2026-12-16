@@ -1,0 +1,137 @@
+import * as SQLite from 'expo-sqlite';
+
+let _db: SQLite.SQLiteDatabase | null = null;
+
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE IF NOT EXISTS originals (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,            -- link | text | photo | audio
+    file_path TEXT,
+    mime TEXT,
+    text TEXT,
+    url TEXT,
+    note TEXT,
+    note_audio_path TEXT,
+    source_app TEXT,
+    meta TEXT,
+    captured_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS cards (
+    id TEXT PRIMARY KEY,
+    original_id TEXT NOT NULL,
+    type TEXT,
+    title TEXT,
+    summary TEXT,
+    archived_at TEXT,
+    date_start TEXT,
+    date_end TEXT,
+    lat REAL,
+    lon REAL,
+    place_name TEXT,
+    address TEXT,
+    with_whom TEXT,
+    tags TEXT,
+    props TEXT,
+    entity_ref TEXT,
+    confidence REAL,
+    state TEXT NOT NULL DEFAULT 'pending',  -- pending | ready | error
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS cards_state ON cards(state);
+  CREATE INDEX IF NOT EXISTS cards_date ON cards(date_start);
+  CREATE TABLE IF NOT EXISTS ai_results (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    skill_id TEXT,
+    skill_version INTEGER,
+    model TEXT,
+    raw_json TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ai_results_card ON ai_results(card_id, created_at);
+  CREATE TABLE IF NOT EXISTS corrections (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS corrections_card ON corrections(card_id, created_at);
+  CREATE TABLE IF NOT EXISTS enrichments (
+    card_id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT,
+    source TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (card_id, field)
+  );
+  CREATE TABLE IF NOT EXISTS reminders (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    fire_at TEXT NOT NULL,
+    notification_id TEXT,
+    auto INTEGER NOT NULL DEFAULT 1,
+    done INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS reminders_card ON reminders(card_id);
+  CREATE TABLE IF NOT EXISTS entities_cache (
+    ref TEXT PRIMARY KEY,
+    payload TEXT,
+    fetched_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    level TEXT NOT NULL,
+    message TEXT NOT NULL,
+    details TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE VIRTUAL TABLE IF NOT EXISTS cards_fts USING fts5(
+    card_id UNINDEXED, content, tokenize = 'unicode61 remove_diacritics 2'
+  );
+  `,
+];
+
+export function db(): SQLite.SQLiteDatabase {
+  if (_db) return _db;
+  const d = SQLite.openDatabaseSync('kept.db');
+  d.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = OFF;');
+  const row = d.getFirstSync<{ user_version: number }>('PRAGMA user_version');
+  let v = row?.user_version ?? 0;
+  while (v < MIGRATIONS.length) {
+    d.execSync(MIGRATIONS[v]);
+    v++;
+    d.execSync(`PRAGMA user_version = ${v}`);
+  }
+  _db = d;
+  return d;
+}
+
+// Простейшая подписка на изменения данных: экраны перечитывают базу.
+type Listener = () => void;
+const listeners = new Set<Listener>();
+let pending = false;
+
+export function notifyChange() {
+  if (pending) return;
+  pending = true;
+  setTimeout(() => {
+    pending = false;
+    listeners.forEach((l) => {
+      try {
+        l();
+      } catch {}
+    });
+  }, 30);
+}
+
+export function onChange(l: Listener): () => void {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export const nowIso = () => new Date().toISOString();
