@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ScrollView, SectionList, Text, View } from 'react-native';
+import { ScrollView, SectionList, View } from 'react-native';
+import { Text } from '../components/Text';
 import { allCards } from '../cards';
 import { CardRow } from '../components/CardRow';
+import { typeIconName } from '../components/Icon';
 import { Chip, Empty, Header, IconButton, SectionTitle } from '../components/ui';
 import { useLive } from '../hooks';
 import { useNav } from '../nav';
@@ -41,13 +43,13 @@ export function WantScreen() {
       <Header title="Хочу" left={<IconButton label="←" onPress={nav.pop} />} />
       {cards.length > 0 ? (
         <View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingBottom: 6 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 22, paddingBottom: 6 }}>
             <Chip label="Все" active={!typeFilter} onPress={() => setTypeFilter(null)} />
             {types.filter((t) => present.has(t.id)).map((t) => (
               <Chip
                 key={t.id}
-                label={`${t.icon} ${t.plural}`}
-                color={t.color}
+                icon={typeIconName(t)}
+                label={t.plural}
                 active={typeFilter === t.id}
                 onPress={() => setTypeFilter(typeFilter === t.id ? null : t.id)}
               />
@@ -66,7 +68,7 @@ export function WantScreen() {
         )}
         ListEmptyComponent={
           <Empty
-            icon="🗂️"
+            icon="spark"
             title="Пока пусто"
             text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept.\nИли нажми «+» вверху.'}
           />

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from './theme';
 
@@ -22,7 +23,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {toast ? (
         <View pointerEvents="box-none" style={[styles.wrap, { bottom: insets.bottom + 90 }]}>
           <View style={[styles.toast, { backgroundColor: c.text }]}>
-            <Text style={{ color: c.bg, flex: 1 }}>{toast.text}</Text>
+            <Text style={{ color: c.bg, flex: 1, fontWeight: '600' }}>{toast.text}</Text>
             {toast.action ? (
               <Pressable
                 onPress={() => {
@@ -31,7 +32,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 }}
                 hitSlop={10}
               >
-                <Text style={{ color: c.accent, fontWeight: '700' }}>{toast.action.label}</Text>
+                <Text style={{ color: c.lime, fontWeight: '800' }}>{toast.action.label}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -44,6 +45,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 export const useToast = () => useContext(Ctx);
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 12, right: 12 },
-  toast: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, elevation: 6 },
+  wrap: { position: 'absolute', left: 16, right: 16 },
+  toast: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 26, paddingHorizontal: 20, paddingVertical: 15, elevation: 6 },
 });

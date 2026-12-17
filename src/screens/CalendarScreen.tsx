@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../components/Text';
 import { allCards } from '../cards';
 import { CardRow } from '../components/CardRow';
 import { Empty, Header, IconButton, SectionTitle } from '../components/ui';
@@ -52,7 +53,7 @@ export function CalendarScreen() {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Header title="Календарь" left={<IconButton label="←" onPress={nav.pop} />} />
       <View style={[styles.monthBar]}>
-        <IconButton label="‹" onPress={() => shift(-1)} size={28} />
+        <IconButton icon="back" onPress={() => shift(-1)} size={22} />
         <Pressable
           onPress={() => {
             const d = new Date();
@@ -60,11 +61,11 @@ export function CalendarScreen() {
             setSelected(today);
           }}
         >
-          <Text style={{ fontSize: 18, fontWeight: '600', color: c.text }}>
+          <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.5, color: c.text }}>
             {MONTHS[month.getMonth()]} {month.getFullYear()}
           </Text>
         </Pressable>
-        <IconButton label="›" onPress={() => shift(1)} size={28} />
+        <IconButton icon="arrow" onPress={() => shift(1)} size={22} />
       </View>
       <View style={styles.grid} onLayout={(e) => setGridW(e.nativeEvent.layout.width - 16)}>
         {cellW > 0 && WEEKDAY_HEADERS.map((w) => (
@@ -79,12 +80,12 @@ export function CalendarScreen() {
           const isToday = d === today;
           return (
             <Pressable key={d} style={[styles.cell, { width: cellW }]} onPress={() => setSelected(d)}>
-              <View style={[styles.dayCircle, isSel && { backgroundColor: c.accent }, !isSel && isToday && { borderWidth: 1, borderColor: c.accent }]}>
-                <Text style={{ color: isSel ? c.accentText : c.text, fontWeight: isToday ? '700' : '400' }}>{+d.slice(8)}</Text>
+              <View style={[styles.dayCircle, isSel && { backgroundColor: c.text }, !isSel && isToday && { borderWidth: 1.5, borderColor: c.line }]}>
+                <Text style={{ color: isSel ? c.bg : c.text, fontWeight: isToday || isSel ? '800' : '500', fontSize: 15 }}>{+d.slice(8)}</Text>
               </View>
               <View style={styles.dots}>
                 {items.slice(0, 3).map((x) => (
-                  <View key={x.id} style={[styles.dot, { backgroundColor: typeMeta(x.type).color }]} />
+                  <View key={x.id} style={[styles.dot, { backgroundColor: c.text }]} />
                 ))}
               </View>
             </Pressable>
@@ -100,13 +101,13 @@ export function CalendarScreen() {
         ListEmptyComponent={
           upcoming.length ? (
             <View>
-              <Text style={{ color: c.textDim, marginHorizontal: 16, marginBottom: 8 }}>В этот день ничего. Ближайшее:</Text>
+              <Text style={{ color: c.textDim, marginHorizontal: 22, marginBottom: 4, fontWeight: '600' }}>В этот день ничего. Ближайшее:</Text>
               {upcoming.slice(0, 5).map((item) => (
                 <CardRow key={item.id} card={item} onPress={() => nav.push({ name: 'card', id: item.id })} />
               ))}
             </View>
           ) : (
-            <Empty icon="📅" title="Нет карточек с датами" text="Добавь фразу вроде «в пятницу» при сохранении, и карточка появится здесь." />
+            <Empty icon="cal" title="Нет карточек с датами" text="Добавь фразу вроде «в пятницу» при сохранении, и карточка появится здесь." />
           )
         }
       />
@@ -115,9 +116,9 @@ export function CalendarScreen() {
 }
 
 const styles = StyleSheet.create({
-  monthBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
+  monthBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, marginBottom: 6 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, minHeight: 20 },
-  wd: { textAlign: 'center', fontSize: 12, marginBottom: 4 },
+  wd: { textAlign: 'center', fontSize: 12, fontWeight: '700', marginBottom: 6 },
   cell: { alignItems: 'center', height: 46 },
   dayCircle: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   dots: { flexDirection: 'row', gap: 2, height: 6, marginTop: 1 },

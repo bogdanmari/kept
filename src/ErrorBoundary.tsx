@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { Component, type ReactNode } from 'react';
-import { ScrollView, Text, Pressable, View } from 'react-native';
+import { ScrollView, Pressable, View } from 'react-native';
+import { Text } from './components/Text';
 import { log, readLogs } from './db/log';
 import { reportText } from './screens/JournalScreen';
 
@@ -22,10 +23,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     const e = this.state.error;
     if (!e) return this.props.children;
     return (
-      <View style={{ flex: 1, backgroundColor: '#FFF4F2', padding: 20, paddingTop: 60 }}>
-        <Text style={{ fontSize: 22, fontWeight: '700', color: '#8C1D18' }}>😵 Что-то сломалось</Text>
-        <Text style={{ marginTop: 8, color: '#5B2A26' }}>Сделай скриншот этого экрана или скопируй отчёт и пришли Claude.</Text>
-        <ScrollView style={{ marginVertical: 16, backgroundColor: '#fff', borderRadius: 12, padding: 12 }}>
+      <View style={{ flex: 1, backgroundColor: '#FFFFFF', padding: 22, paddingTop: 60 }}>
+        <Text style={{ fontSize: 34, fontWeight: '900', letterSpacing: -1.2, color: '#0A0A0A' }}>Что-то сломалось</Text>
+        <Text style={{ marginTop: 8, color: '#868686' }}>Сделай скриншот этого экрана или скопируй отчёт и пришли Claude.</Text>
+        <ScrollView style={{ marginVertical: 16, backgroundColor: '#F3F3F1', borderRadius: 18, padding: 14 }}>
           <Text selectable style={{ fontFamily: 'monospace', fontSize: 12, color: '#222' }}>
             {e.name}: {e.message}
             {'\n\n'}
@@ -34,7 +35,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
         </ScrollView>
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <Pressable
-            style={{ flex: 1, backgroundColor: '#8C1D18', padding: 14, borderRadius: 12, alignItems: 'center' }}
+            style={{ flex: 1, backgroundColor: '#0A0A0A', padding: 15, borderRadius: 26, alignItems: 'center' }}
             onPress={() => {
               let rows: ReturnType<typeof readLogs> = [];
               try {
@@ -43,13 +44,13 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
               void Clipboard.setStringAsync(`${e.name}: ${e.message}\n${e.stack ?? ''}\n\n${reportText(rows)}`);
             }}
           >
-            <Text style={{ color: '#fff', fontWeight: '600' }}>📋 Скопировать отчёт</Text>
+            <Text style={{ color: '#fff', fontWeight: '700' }}>Скопировать отчёт</Text>
           </Pressable>
           <Pressable
-            style={{ flex: 1, backgroundColor: '#eee', padding: 14, borderRadius: 12, alignItems: 'center' }}
+            style={{ flex: 1, borderWidth: 1.5, borderColor: '#0A0A0A', padding: 14, borderRadius: 26, alignItems: 'center' }}
             onPress={() => this.setState({ error: null })}
           >
-            <Text style={{ fontWeight: '600' }}>Попробовать снова</Text>
+            <Text style={{ fontWeight: '700' }}>Попробовать снова</Text>
           </Pressable>
         </View>
       </View>

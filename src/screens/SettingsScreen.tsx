@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../components/Text';
 import { exportBackup, importBackup } from '../backup';
 import { Button, Chip, Header, IconButton, SectionTitle } from '../components/ui';
 import { db } from '../db';
@@ -38,9 +39,9 @@ export function SettingsScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Header title="Настройки" left={<IconButton label="←" onPress={nav.pop} />} />
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
-        <SectionTitle>ИИ (Gemini)</SectionTitle>
-        <Text style={{ color: c.textDim, marginBottom: 8 }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 22, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        <SectionTitle flush>ИИ (Gemini)</SectionTitle>
+        <Text style={{ color: c.textDim, marginBottom: 10, lineHeight: 21 }}>
           {hasBuiltInKey() ? 'Ключ уже встроен в сборку. Поле ниже нужно, только чтобы заменить его.' : 'Вставь ключ Gemini API. Он хранится только на телефоне.'}
         </Text>
         <TextInput
@@ -51,9 +52,9 @@ export function SettingsScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry
-          style={[styles.input, { color: c.text, borderColor: c.border, backgroundColor: c.surface }]}
+          style={[styles.input, { color: c.text, borderColor: c.line }]}
         />
-        <Text style={{ color: c.textDim, marginTop: 12, marginBottom: 6 }}>Модель</Text>
+        <Text style={{ color: c.textDim, marginTop: 16, marginBottom: 8, fontSize: 12, fontWeight: '700' }}>Модель</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {MODEL_OPTIONS.map((m) => (
             <Chip key={m} label={m} active={model === m} onPress={() => setModel(m)} />
@@ -69,12 +70,25 @@ export function SettingsScreen() {
           }}
         />
 
-        <SectionTitle>Карточки</SectionTitle>
-        <Text style={{ color: c.text }}>
-          Всего {stats?.total ?? 0} · в архиве {stats?.archived ?? 0} · в очереди {stats?.pending ?? 0} · с ошибкой {stats?.errors ?? 0}
-        </Text>
+        <SectionTitle flush>Карточки</SectionTitle>
+        <View style={[styles.stats, { borderTopColor: c.line, borderBottomColor: c.border }]}>
+          {[
+            ['Всего', stats?.total ?? 0],
+            ['В архиве', stats?.archived ?? 0],
+            ['В очереди', stats?.pending ?? 0],
+            ['С ошибкой', stats?.errors ?? 0],
+          ].map(([label, n], i) => (
+            <View key={String(label)} style={[{ flex: 1, paddingVertical: 10 }, i > 0 && { borderLeftWidth: 1, borderLeftColor: c.border, paddingLeft: 10 }]}>
+              <Text style={{ color: c.text, fontSize: 26, fontWeight: '800', letterSpacing: -1 }}>{n}</Text>
+              <Text style={{ color: c.textDim, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+                {label}
+              </Text>
+            </View>
+          ))}
+        </View>
         <Button
           title="Пересобрать все карточки"
+          icon="refresh"
           kind="secondary"
           style={{ marginTop: 10 }}
           onPress={() =>
@@ -85,8 +99,8 @@ export function SettingsScreen() {
           }
         />
 
-        <SectionTitle>Копия данных</SectionTitle>
-        <Text style={{ color: c.textDim, marginBottom: 8 }}>
+        <SectionTitle flush>Копия данных</SectionTitle>
+        <Text style={{ color: c.textDim, marginBottom: 10, lineHeight: 21 }}>
           Обычное обновление приложения данные не стирает. Копия нужна на всякий случай: все карточки, правки и оригиналы в одном zip-файле. Его можно сохранить в «Файлы», на Google Диск или отправить себе.
         </Text>
         <Button
@@ -125,10 +139,10 @@ export function SettingsScreen() {
           }}
         />
 
-        <SectionTitle>Если что-то сломалось</SectionTitle>
+        <SectionTitle flush>Если что-то сломалось</SectionTitle>
         <Button title="📋 Журнал ошибок" kind="secondary" onPress={() => nav.push({ name: 'journal' })} />
 
-        <Text style={{ color: c.textDim, marginTop: 30, textAlign: 'center', fontSize: 12 }}>
+        <Text style={{ color: c.textDim, marginTop: 36, textAlign: 'center', fontSize: 12, fontWeight: '600' }}>
           Kept · сборка {extra.buildNumber ?? '?'} · {extra.commit ?? ''}
         </Text>
       </ScrollView>
@@ -137,5 +151,6 @@ export function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+  input: { borderBottomWidth: 2, paddingHorizontal: 0, paddingVertical: 10, fontSize: 17 },
+  stats: { flexDirection: 'row', borderTopWidth: 1, borderBottomWidth: 1 },
 });

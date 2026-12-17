@@ -1,10 +1,12 @@
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, KeyboardAvoidingView, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, PanResponder, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { Text, TextInput } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { askMemory, type QA } from '../ask';
 import { getCard, type Card } from '../cards';
 import { CardRow } from '../components/CardRow';
+import { Icon } from '../components/Icon';
 import { errorMessage, log } from '../db/log';
 import { useNav } from '../nav';
 import { useColors } from '../theme';
@@ -105,24 +107,25 @@ export function AskScreen() {
         ]}
       >
         <View {...pan.panHandlers} style={{ alignItems: 'center', paddingVertical: 10 }}>
-          <View style={[styles.handle, { backgroundColor: c.border }]} />
+          <View style={[styles.handle, { backgroundColor: c.text, opacity: 0.25 }]} />
         </View>
-        <ScrollView ref={scroll} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scroll} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 22, gap: 12 }} keyboardShouldPersistTaps="handled">
           {!turns.length && !busy ? (
-            <Text style={{ color: c.textDim, fontSize: 15, textAlign: 'center', paddingVertical: 12 }}>
-              Спроси про своё: «какой фильм посмотреть?», «куда мы с Аней хотели сходить?»
-            </Text>
+            <View style={{ paddingVertical: 8 }}>
+              <Text style={{ color: c.text, fontSize: 30, fontWeight: '900', letterSpacing: -1.2, lineHeight: 34 }}>Спроси про своё</Text>
+              <Text style={{ color: c.textDim, fontSize: 15, marginTop: 6 }}>«Какой фильм посмотреть?», «куда мы с Аней хотели сходить?»</Text>
+            </View>
           ) : null}
           {turns.map((t, i) => (
             <View key={i} style={{ gap: 6 }}>
-              <View style={[styles.q, { backgroundColor: c.surfaceAlt }]}>
-                <Text style={{ color: c.text, fontSize: 15 }}>{t.question}</Text>
+              <View style={[styles.q, { backgroundColor: c.text }]}>
+                <Text style={{ color: c.bg, fontSize: 15, fontWeight: '600' }}>{t.question}</Text>
               </View>
-              <Text style={{ color: c.text, fontSize: 16, lineHeight: 22 }}>{t.answer}</Text>
+              <Text style={{ color: c.text, fontSize: 19, lineHeight: 26, fontWeight: '600', letterSpacing: -0.2 }}>{t.answer}</Text>
               {t.cardIds.map((id) => {
                 const card = getCard(id);
                 return card ? (
-                  <View key={id} style={{ marginHorizontal: -12 }}>
+                  <View key={id} style={{ marginHorizontal: -22 }}>
                     <CardRow card={card} swipe={false} onPress={() => nav.push({ name: 'card', id })} />
                   </View>
                 ) : null;
@@ -138,7 +141,7 @@ export function AskScreen() {
             onChangeText={setText}
             placeholder="или напиши вопрос"
             placeholderTextColor={c.textDim}
-            style={[styles.input, { color: c.text, backgroundColor: c.surface, borderColor: c.border }]}
+            style={[styles.input, { color: c.text, borderColor: c.line }]}
             returnKeyType="send"
             onFocus={() => recording && void recorder.stop()}
             onSubmitEditing={() => {
@@ -151,14 +154,15 @@ export function AskScreen() {
           <Pressable
             disabled={busy}
             onPress={recording ? stopAndSend : start}
-            style={[styles.mic, { backgroundColor: recording ? c.danger : c.accent, opacity: busy ? 0.5 : 1 }]}
+            style={[styles.mic, { backgroundColor: c.text, opacity: busy ? 0.5 : 1 }]}
           >
-            <Text style={{ fontSize: 26 }}>{recording ? '⏹' : '🎙'}</Text>
+            {recording ? <View style={[styles.pulse, { borderColor: c.lime }]} /> : null}
+            <Icon name={recording ? 'stop' : 'mic'} size={recording ? 20 : 24} color={c.lime} />
           </Pressable>
         </View>
         {recording ? (
-          <Text style={{ color: c.textDim, textAlign: 'center', marginTop: 6 }}>
-            Слушаю… {Math.floor((rec.durationMillis ?? 0) / 1000)} с. Нажми ⏹, когда закончишь
+          <Text style={{ color: c.text, textAlign: 'center', marginTop: 8, fontWeight: '600' }}>
+            Слушаю… {Math.floor((rec.durationMillis ?? 0) / 1000)} с. Нажми на квадрат, когда закончишь
           </Text>
         ) : null}
       </Animated.View>
@@ -167,10 +171,11 @@ export function AskScreen() {
 }
 
 const styles = StyleSheet.create({
-  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, elevation: 16 },
   handle: { width: 40, height: 5, borderRadius: 3 },
-  q: { alignSelf: 'flex-end', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, maxWidth: '85%' },
-  bottom: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 10 },
-  input: { flex: 1, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, fontSize: 16 },
+  q: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 18, maxWidth: '85%' },
+  bottom: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 22, paddingTop: 12 },
+  input: { flex: 1, borderBottomWidth: 2, paddingHorizontal: 0, paddingVertical: 10, fontSize: 17 },
+  pulse: { position: 'absolute', width: 64, height: 64, borderRadius: 32, borderWidth: 3 },
   mic: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
 });

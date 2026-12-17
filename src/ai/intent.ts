@@ -1,6 +1,7 @@
 // Слой разбора намерений: отделяет указания человека («создай категорию…», «положи в…», «напомни…»)
 // от того, что он сохраняет. Указания выполняет код, содержимое уходит Архивариусу.
 import type { Skill } from './skill';
+import { iconSchema } from './icons';
 
 const str = (description: string) => ({ type: 'string', description });
 
@@ -22,7 +23,7 @@ const SCHEMA = {
           type_id: str('Для use_type: id существующего типа'),
           type_label: str('Для create_type: название в единственном числе («Проект»)'),
           type_plural: str('Для create_type: во множественном числе («Проекты»)'),
-          icon: str('Для create_type: один эмодзи'),
+          icon: iconSchema('Для create_type: '),
           has_place: { type: 'boolean', description: 'Для create_type: у таких объектов обычно есть адрес' },
           fields: {
             type: 'array',
@@ -67,11 +68,11 @@ export const INTENT: Skill = {
   examples: [
     {
       input: 'Слова человека: Создай новую категорию Проекты. Kept — приложение для личной памяти, делаю прототип на Android',
-      output: { commands: [{ action: 'create_type', type_label: 'Проект', type_plural: 'Проекты', icon: '🚀', has_place: false, fields: [{ key: 'status', label: 'Статус', kind: 'text' }] }], content: 'Kept — приложение для личной памяти, делаю прототип на Android' },
+      output: { commands: [{ action: 'create_type', type_label: 'Проект', type_plural: 'Проекты', icon: 'project', has_place: false, fields: [{ key: 'status', label: 'Статус', kind: 'text' }] }], content: 'Kept — приложение для личной памяти, делаю прототип на Android' },
     },
     {
       input: 'Слова человека: создай категорию рецепты',
-      output: { commands: [{ action: 'create_type', type_label: 'Рецепт', type_plural: 'Рецепты', icon: '🍲', has_place: false, fields: [{ key: 'ingredients', label: 'Ингредиенты', kind: 'longtext' }] }, { action: 'no_card' }], content: '' },
+      output: { commands: [{ action: 'create_type', type_label: 'Рецепт', type_plural: 'Рецепты', icon: 'recipe', has_place: false, fields: [{ key: 'ingredients', label: 'Ингредиенты', kind: 'longtext' }] }, { action: 'no_card' }], content: '' },
     },
     {
       input: 'Слова человека: посоветовали сериал Сёгун, посмотреть с женой',

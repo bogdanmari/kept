@@ -8,31 +8,39 @@ export function typeMeta(t: string | null | undefined) {
   return getType(t);
 }
 
+// Стиль «Журнал»: белый, почти монохромный, характер даёт шрифт. Один акцент — лайм.
+// Цвет приходит только из обложек и фото самих карточек.
 const light = {
-  bg: '#F6F3EE',
-  surface: '#FFFFFF',
-  surfaceAlt: '#EFEBE4',
-  text: '#1D221F',
-  textDim: '#6A716C',
-  border: '#E2DDD4',
-  accent: '#2F6B4F',
+  bg: '#FFFFFF',
+  surface: '#F3F3F1',
+  surfaceAlt: '#EAEAE7',
+  text: '#0A0A0A',
+  textDim: '#868686',
+  border: '#EFEFEC',
+  line: '#0A0A0A',
+  accent: '#0A0A0A',
   accentText: '#FFFFFF',
-  danger: '#B3261E',
-  warn: '#A46A00',
-  dot: '#2F6B4F',
+  lime: '#C8FF3C',
+  limeText: '#0A0A0A',
+  danger: '#D93025',
+  warn: '#8A6D00',
+  dot: '#0A0A0A',
 };
 const dark: typeof light = {
-  bg: '#141715',
-  surface: '#1E2220',
-  surfaceAlt: '#262B28',
-  text: '#ECEFEC',
-  textDim: '#9AA39D',
-  border: '#313733',
-  accent: '#6FBF95',
-  accentText: '#0F1A14',
-  danger: '#F2B8B5',
+  bg: '#0A0A0A',
+  surface: '#161616',
+  surfaceAlt: '#222224',
+  text: '#EDEDEF',
+  textDim: '#8D8D93',
+  border: '#1F1F22',
+  line: '#EDEDEF',
+  accent: '#EDEDEF',
+  accentText: '#0A0A0A',
+  lime: '#C8FF3C',
+  limeText: '#0A0A0A',
+  danger: '#FF6B5E',
   warn: '#E2B65C',
-  dot: '#6FBF95',
+  dot: '#C8FF3C',
 };
 
 export type Colors = typeof light;

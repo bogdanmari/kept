@@ -1,6 +1,7 @@
 import { Camera, Map, type CameraRef } from '@maplibre/maplibre-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { addCorrections, getCard } from '../cards';
 import { errorMessage, log } from '../db/log';
@@ -76,8 +77,8 @@ export function LocationPickerScreen({ cardId }: { cardId: string }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Указать на карте" left={<IconButton label="←" onPress={nav.pop} />} />
-      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingBottom: 8 }}>
+      <Header title="Указать на карте" small left={<IconButton label="←" onPress={nav.pop} />} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 22, paddingBottom: 10 }}>
         <TextInput
           value={q}
           onChangeText={setQ}
@@ -85,7 +86,7 @@ export function LocationPickerScreen({ cardId }: { cardId: string }) {
           placeholder="Адрес или название"
           placeholderTextColor={c.textDim}
           returnKeyType="search"
-          style={[styles.input, { flex: 1, color: c.text, borderColor: c.border, backgroundColor: c.surface }]}
+          style={[styles.input, { flex: 1, color: c.text, borderColor: c.line }]}
         />
         <Button title={busy ? '…' : 'Найти'} kind="secondary" onPress={search} />
       </View>
@@ -102,17 +103,20 @@ export function LocationPickerScreen({ cardId }: { cardId: string }) {
           <Camera ref={cam} initialViewState={{ center: start, zoom: card?.lat != null ? 16 : 14 }} />
         </Map>
         <View pointerEvents="none" style={styles.pinWrap}>
-          <Text style={{ fontSize: 36, marginBottom: 36 }}>📍</Text>
+          <View style={{ alignItems: 'center', marginBottom: 40 }}>
+            <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: '#C8FF3C', borderWidth: 3, borderColor: '#0A0A0A' }} />
+            <View style={{ width: 3, height: 14, backgroundColor: '#0A0A0A' }} />
+          </View>
         </View>
         {hits.length ? (
-          <View style={[styles.hits, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <View style={[styles.hits, { backgroundColor: c.bg, borderColor: c.border }]}>
             <FlatList
               data={hits}
               keyboardShouldPersistTaps="handled"
               keyExtractor={(h) => h.osmId}
               renderItem={({ item }) => (
                 <Pressable
-                  style={{ padding: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.border }}
+                  style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.border }}
                   onPress={() => {
                     center.current = [item.lon, item.lat];
                     cam.current?.flyTo({ center: [item.lon, item.lat], zoom: 17 });
@@ -128,7 +132,7 @@ export function LocationPickerScreen({ cardId }: { cardId: string }) {
           </View>
         ) : null}
         <View style={[styles.bottom, { paddingBottom: insets.bottom + 12 }]}>
-          <Text style={{ color: c.text, textAlign: 'center', marginBottom: 8, backgroundColor: c.surface, alignSelf: 'center', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}>
+          <Text style={{ color: c.bg, textAlign: 'center', marginBottom: 10, backgroundColor: c.text, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, fontSize: 13, fontWeight: '600', overflow: 'hidden' }}>
             Подвинь карту, чтобы метка стояла на нужном месте
           </Text>
           {saving ? <ActivityIndicator /> : <Button title="Готово" onPress={done} />}
@@ -139,8 +143,8 @@ export function LocationPickerScreen({ cardId }: { cardId: string }) {
 }
 
 const styles = StyleSheet.create({
-  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+  input: { borderBottomWidth: 2, paddingHorizontal: 0, paddingVertical: 10, fontSize: 17 },
   pinWrap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  hits: { position: 'absolute', top: 0, left: 12, right: 12, maxHeight: 260, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, elevation: 6 },
+  hits: { position: 'absolute', top: 0, left: 12, right: 12, maxHeight: 260, borderRadius: 18, borderWidth: 1, elevation: 6 },
   bottom: { position: 'absolute', left: 16, right: 16, bottom: 0 },
 });

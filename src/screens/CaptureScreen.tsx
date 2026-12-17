@@ -5,10 +5,13 @@ import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import type { ShareIntent } from 'expo-share-intent';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, BackHandler, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage, log } from '../db/log';
 import { Button, Header, IconButton } from '../components/ui';
+import { Icon } from '../components/Icon';
+import { fontStyle } from '../components/Text';
 import { useNav } from '../nav';
 import { extractUrl, guessMime, saveCapture, type SharedFile } from '../originals';
 import { currentCoords, lastCoords } from '../location';
@@ -208,23 +211,27 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.bg }}>
       <Header title={fromShare ? 'Сохранить в Kept' : 'Новая запись'} left={<IconButton label="✕" onPress={close} />} />
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 22, paddingVertical: 8, gap: 14 }} keyboardShouldPersistTaps="handled">
         {fromShare ? (
-          <View style={[styles.preview, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <View style={[styles.preview, { backgroundColor: c.surface }]}>
             {files.map((f) =>
               (f.mimeType ?? '').startsWith('image/') ? (
                 <Image key={f.path} source={{ uri: f.path }} style={styles.img} resizeMode="cover" />
               ) : (
-                <Text key={f.path} style={{ color: c.text }}>
-                  🎙 {f.fileName ?? 'Аудиофайл'}
-                </Text>
+                <View key={f.path} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Icon name="wave" size={18} />
+                  <Text style={{ color: c.text, fontWeight: '600' }}>{f.fileName ?? 'Аудиофайл'}</Text>
+                </View>
               ),
             )}
-            {metaTitle ? <Text style={{ color: c.text, fontWeight: '600' }}>{metaTitle}</Text> : null}
+            {metaTitle ? <Text style={{ color: c.text, fontWeight: '800', fontSize: 20, letterSpacing: -0.4 }}>{metaTitle}</Text> : null}
             {url ? (
-              <Text style={{ color: c.accent }} numberOfLines={2}>
-                🔗 {url}
-              </Text>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <Icon name="link" size={16} color={c.textDim} />
+                <Text style={{ color: c.textDim, flex: 1 }} numberOfLines={2}>
+                  {url}
+                </Text>
+              </View>
             ) : null}
             {sharedText ? (
               <Text style={{ color: c.text }} numberOfLines={6}>
@@ -242,14 +249,15 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
             placeholderTextColor={c.textDim}
             multiline
             autoFocus={!voice}
-            style={[styles.big, { color: c.text, backgroundColor: c.surface, borderColor: c.border }]}
+            style={fontStyle([styles.big, { color: c.text, borderColor: c.line }])}
           />
         )}
         {!fromShare ? (
           <>
             {clipImage ? (
-              <Pressable onPress={pasteFromClipboard} style={[styles.src, { backgroundColor: c.surfaceAlt, flex: 0 }]}>
-                <Text style={{ color: c.text, fontSize: 15 }}>📋 Вставить картинку из буфера</Text>
+              <Pressable onPress={pasteFromClipboard} style={[styles.src, { borderColor: c.line, flex: 0 }]}>
+                <Icon name="clipboard" size={18} />
+                <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }}>Вставить картинку из буфера</Text>
               </Pressable>
             ) : null}
             {photos.length ? (
@@ -257,17 +265,21 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
                 {photos.map((p, i) => (
                   <Pressable key={p.path + i} onPress={() => setPhotos((all) => all.filter((_, j) => j !== i))}>
                     <Image source={{ uri: p.path }} style={styles.thumb} />
-                    <Text style={[styles.remove, { backgroundColor: c.bg, color: c.text }]}>✕</Text>
+                    <View style={[styles.remove, { backgroundColor: c.text }]}>
+                      <Icon name="close" size={13} color={c.bg} stroke={2.6} />
+                    </View>
                   </Pressable>
                 ))}
               </ScrollView>
             ) : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable onPress={pickGallery} style={[styles.src, { backgroundColor: c.surfaceAlt }]}>
-                <Text style={{ color: c.text, fontSize: 16 }}>🖼 Галерея</Text>
+              <Pressable onPress={pickGallery} style={({ pressed }) => [styles.src, { borderColor: c.line, opacity: pressed ? 0.6 : 1 }]}>
+                <Icon name="image" size={19} />
+                <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }}>Галерея</Text>
               </Pressable>
-              <Pressable onPress={takePhoto} style={[styles.src, { backgroundColor: c.surfaceAlt }]}>
-                <Text style={{ color: c.text, fontSize: 16 }}>📷 Камера</Text>
+              <Pressable onPress={takePhoto} style={({ pressed }) => [styles.src, { borderColor: c.line, opacity: pressed ? 0.6 : 1 }]}>
+                <Icon name="camera" size={19} />
+                <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }}>Камера</Text>
               </Pressable>
             </View>
           </>
@@ -278,7 +290,7 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
             onChangeText={setNote}
             placeholder="Пара слов: «в пятницу с Аней»"
             placeholderTextColor={c.textDim}
-            style={[styles.input, { color: c.text, backgroundColor: c.surface, borderColor: c.border }]}
+            style={[styles.input, { color: c.text, borderColor: c.line }]}
             returnKeyType="done"
             onSubmitEditing={save}
           />
@@ -287,22 +299,22 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <Pressable
             onPress={recording ? stopRec : startRec}
-            style={[styles.mic, { backgroundColor: recording ? c.danger : c.surfaceAlt }]}
+            style={[styles.mic, recording ? { backgroundColor: c.text, borderColor: c.text } : { borderColor: c.line }]}
           >
-            <Text style={{ fontSize: 26 }}>{recording ? '⏹' : '🎙'}</Text>
+            <Icon name={recording ? 'stop' : 'mic'} size={recording ? 20 : 24} color={recording ? c.lime : c.text} />
           </Pressable>
-          <Text style={{ color: c.textDim, flex: 1 }}>
+          <Text style={{ color: recording || recUri ? c.text : c.textDim, flex: 1, fontWeight: recording || recUri ? '700' : '400' }}>
             {recording
               ? `Идёт запись… ${secs} с. Нажми, чтобы остановить`
               : recUri
-                ? '✅ Голос записан. Можно сохранять'
+                ? 'Голос записан. Можно сохранять'
                 : fromShare
                   ? 'Или надиктуй фразу голосом'
                   : 'Или запиши голосом'}
           </Text>
         </View>
       </ScrollView>
-      <View style={{ padding: 16, paddingBottom: insets.bottom + 16 }}>
+      <View style={{ paddingHorizontal: 22, paddingTop: 10, paddingBottom: insets.bottom + 16 }}>
         <Button title="Сохранить" onPress={save} loading={saving} />
       </View>
     </KeyboardAvoidingView>
@@ -310,12 +322,12 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
 }
 
 const styles = StyleSheet.create({
-  preview: { padding: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, gap: 8 },
-  img: { width: '100%', height: 200, borderRadius: 10 },
-  input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
-  big: { borderWidth: 1, borderRadius: 14, padding: 14, fontSize: 17, minHeight: 140, textAlignVertical: 'top' },
-  thumb: { width: 96, height: 96, borderRadius: 10 },
-  remove: { position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: 11, textAlign: 'center', overflow: 'hidden' },
-  src: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
-  mic: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  preview: { padding: 16, borderRadius: 20, gap: 10 },
+  img: { width: '100%', height: 200, borderRadius: 14 },
+  input: { borderBottomWidth: 2, paddingHorizontal: 0, paddingVertical: 12, fontSize: 17 },
+  big: { borderBottomWidth: 2, paddingHorizontal: 0, paddingVertical: 10, fontSize: 22, fontWeight: '600', lineHeight: 29, minHeight: 150, textAlignVertical: 'top' },
+  thumb: { width: 96, height: 96, borderRadius: 16 },
+  remove: { position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  src: { flex: 1, flexDirection: 'row', gap: 8, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  mic: { width: 60, height: 60, borderRadius: 30, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

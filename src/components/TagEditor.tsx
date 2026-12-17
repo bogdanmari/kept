@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from './Text';
+import { Icon } from './Icon';
 import { allTags } from '../cards';
 import { useColors } from '../theme';
 
@@ -18,15 +20,15 @@ export function TagEditor({ tags, onChange, corrected }: { tags: string[]; onCha
   return (
     <View style={{ marginTop: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-        <Text style={{ color: c.textDim, fontSize: 13 }}>Теги</Text>
-        {corrected ? <View style={[styles.dot, { backgroundColor: c.dot }]} /> : null}
+        <Text style={{ color: c.textDim, fontSize: 12, fontWeight: '700' }}>Теги</Text>
+        {corrected ? <View style={[styles.dot, { backgroundColor: c.lime, borderColor: c.text }]} /> : null}
       </View>
       <View style={styles.wrap}>
         {tags.map((t) => (
-          <View key={t} style={[styles.tag, { backgroundColor: c.surfaceAlt, borderColor: c.border }]}>
-            <Text style={{ color: c.text }}>#{t}</Text>
+          <View key={t} style={[styles.tag, { backgroundColor: c.surface, borderColor: c.surface }]}>
+            <Text style={{ color: c.text, fontWeight: '600' }}>#{t}</Text>
             <Pressable hitSlop={8} onPress={() => onChange(tags.filter((x) => x !== t))}>
-              <Text style={{ color: c.textDim, fontSize: 13 }}>✕</Text>
+              <Icon name="close" size={13} color={c.textDim} stroke={2.4} />
             </Pressable>
           </View>
         ))}
@@ -40,11 +42,12 @@ export function TagEditor({ tags, onChange, corrected }: { tags: string[]; onCha
             placeholder="новый тег"
             placeholderTextColor={c.textDim}
             autoCapitalize="none"
-            style={[styles.input, { color: c.text, borderColor: c.accent }]}
+            style={[styles.input, { color: c.text, borderColor: c.line }]}
           />
         ) : (
-          <Pressable onPress={() => setAdding(true)} style={[styles.tag, { borderColor: c.accent, borderStyle: 'dashed' }]}>
-            <Text style={{ color: c.accent, fontWeight: '600' }}>+ тег</Text>
+          <Pressable onPress={() => setAdding(true)} style={[styles.tag, { borderColor: c.line }]}>
+            <Icon name="plus" size={14} stroke={2.4} />
+            <Text style={{ color: c.text, fontWeight: '700' }}>тег</Text>
           </Pressable>
         )}
       </View>
@@ -63,7 +66,7 @@ export function TagEditor({ tags, onChange, corrected }: { tags: string[]; onCha
 
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  tag: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5 },
-  input: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 4, minWidth: 110, fontSize: 14 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1.5, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 6 },
+  input: { borderWidth: 1.5, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 5, minWidth: 110, fontSize: 14 },
+  dot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5 },
 });

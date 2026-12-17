@@ -1,8 +1,11 @@
-import { useRef } from 'react';
-import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useRef } from 'react';
+import { Alert, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
+import { Icon, typeIconName } from './Icon';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { archiveCard, deleteCard, type Card } from '../cards';
-import { formatDate } from '../lib/dates';
+import { formatDate, parseLocal } from '../lib/dates';
 import { retryCard } from '../pipeline';
 import { cancelAllFor, syncAutoReminders } from '../reminders';
 import { typeMeta, useColors } from '../theme';
@@ -20,14 +23,55 @@ export function subtitleOf(card: Card): string {
   return parts.join(' · ');
 }
 
-export function Thumb({ card, size = 48 }: { card: Card; size?: number }) {
+const MONTHS = ['ЯНВ', 'ФЕВ', 'МАР', 'АПР', 'МАЙ', 'ИЮН', 'ИЮЛ', 'АВГ', 'СЕН', 'ОКТ', 'НОЯ', 'ДЕК'];
+
+/** Мини-карта для мест без фото. */
+function MapThumb({ size, ink, paper }: { size: number; ink: string; paper: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Rect width={48} height={48} fill={paper} />
+      <Path d="M-2 30 C10 26 18 34 30 28 S46 22 52 24" stroke="#fff" strokeWidth={5} fill="none" />
+      <Path d="M14 -2 L22 50" stroke="#fff" strokeWidth={3} />
+      <Path d="M24 12a7 7 0 0 1 7 7c0 5-7 12-7 12s-7-7-7-12a7 7 0 0 1 7-7z" fill={ink} />
+      <Circle cx={24} cy={19} r={2.6} fill="#fff" />
+    </Svg>
+  );
+}
+
+/** Обложка карточки: фото, если есть; иначе знак по типу (карта, дата, волна голоса, иконка). */
+export function Thumb({ card, size = 52 }: { card: Card; size?: number }) {
   const c = useColors();
   const m = typeMeta(card.type);
   const img = typeof card.props.image === 'string' ? card.props.image : null;
-  if (img) return <Image source={{ uri: img }} style={{ width: size, height: size, borderRadius: 10, backgroundColor: c.surfaceAlt }} />;
+  const box = { width: size, height: size, borderRadius: size * 0.27, backgroundColor: c.surface, overflow: 'hidden' as const, alignItems: 'center' as const, justifyContent: 'center' as const };
+  if (img) return <Image source={{ uri: img }} style={box} />;
+  if (card.state === 'pending' && !card.type) {
+    return (
+      <View style={box}>
+        <Icon name="dots" size={size * 0.5} stroke={3} color={c.textDim} />
+      </View>
+    );
+  }
+  const d = card.date_start ? parseLocal(card.date_start) : null;
+  if (d && !['film', 'book', 'note'].includes(card.type ?? '')) {
+    return (
+      <View style={box}>
+        <Text style={{ fontSize: size * 0.19, fontWeight: '700', color: c.textDim, lineHeight: size * 0.22 }}>{MONTHS[d.getMonth()]}</Text>
+        <Text style={{ fontSize: size * 0.4, fontWeight: '800', color: c.text, lineHeight: size * 0.44, letterSpacing: -1 }}>{d.getDate()}</Text>
+      </View>
+    );
+  }
+  if (m.hasPlace && (card.lat !== null || card.place_name)) {
+    return (
+      <View style={box}>
+        <MapThumb size={size} ink={c.text} paper={c.surface === '#F3F3F1' ? '#EEF0EC' : '#1C1D1B'} />
+      </View>
+    );
+  }
+  const o = card.type === 'note' && card.props.transcript ? 'wave' : typeIconName(m);
   return (
-    <View style={{ width: size, height: size, borderRadius: 10, backgroundColor: m.color + '22', alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ fontSize: size * 0.45 }}>{card.state === 'pending' && !card.type ? '⏳' : m.icon}</Text>
+    <View style={box}>
+      <Icon name={o} size={size * 0.42} color={c.text} />
     </View>
   );
 }
@@ -48,100 +92,114 @@ export function confirmDelete(card: Card, onDone?: () => void) {
   ]);
 }
 
-/** Строка карточки. Свайп справа налево открывает сбоку две кнопки: «В архив» (или «Вернуть») и «Удалить». */
-export function CardRow({ card, onPress, swipe = true }: { card: Card; onPress: () => void; swipe?: boolean }) {
+/** Строка карточки в стиле «Журнал»: обложка, крупное название, тонкая линия снизу.
+ * Свайп справа налево открывает сбоку две кнопки: «В архив» (или «Вернуть») и «Удалить». */
+export const CardRow = memo(function CardRow({ card, onPress, swipe = true, hot = false }: { card: Card; onPress: () => void; swipe?: boolean; hot?: boolean }) {
   const c = useColors();
   const toast = useToast();
   const ref = useRef<SwipeableMethods>(null);
   const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
+  const m = typeMeta(card.type);
 
   const row = (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.surfaceAlt : c.surface, borderColor: c.border }]}>
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.surface : c.bg }]}>
       <Thumb card={card} />
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.title, { color: c.text }]} numberOfLines={2}>
-          {card.title || 'Без названия'}
-        </Text>
-        {card.state === 'pending' && !card.error ? (
-          <Text style={{ color: c.warn, fontSize: 13 }}>⏳ обрабатывается…</Text>
-        ) : failed ? (
-          <Text style={{ color: c.danger, fontSize: 13 }} numberOfLines={1}>
-            {card.state === 'pending' ? 'ждёт сети или лимита ИИ' : 'не удалось разобрать'}
-          </Text>
-        ) : (
-          <Text style={{ color: c.textDim, fontSize: 13 }} numberOfLines={1}>
-            {subtitleOf(card)}
-          </Text>
-        )}
+      <View style={[styles.body, { borderBottomColor: c.border }]}>
+        <View style={{ flex: 1 }}>
+          <View style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
+            {hot ? <View style={[styles.hot, { backgroundColor: c.lime }]} /> : null}
+            <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
+              {card.title || 'Без названия'}
+            </Text>
+          </View>
+          <View style={styles.sub}>
+            {card.state === 'pending' && !card.error ? (
+              <Text style={{ color: c.textDim, fontSize: 13 }}>ИИ разбирает…</Text>
+            ) : failed ? (
+              <Text style={{ color: c.danger, fontSize: 13 }} numberOfLines={1}>
+                {card.state === 'pending' ? 'ждёт сети или лимита ИИ' : 'не удалось разобрать'}
+              </Text>
+            ) : (
+              <>
+                <Icon name={typeIconName(m)} size={13} color={c.text} />
+                <Text style={{ color: c.textDim, fontSize: 13, flex: 1 }} numberOfLines={1}>
+                  {subtitleOf(card) || m.label}
+                </Text>
+              </>
+            )}
+          </View>
+        </View>
+        {failed ? (
+          <Pressable
+            hitSlop={10}
+            onPress={() => {
+              retryCard(card.id);
+              toast({ text: 'Пробую ещё раз' });
+            }}
+            style={[styles.retry, { borderColor: c.line }]}
+          >
+            <Icon name="refresh" size={17} />
+          </Pressable>
+        ) : null}
       </View>
-      {failed ? (
-        <Pressable
-          hitSlop={10}
-          onPress={() => {
-            retryCard(card.id);
-            toast({ text: 'Пробую ещё раз' });
-          }}
-          style={[styles.retry, { backgroundColor: c.surfaceAlt }]}
-        >
-          <Text style={{ fontSize: 18, color: c.text }}>↻</Text>
-        </Pressable>
-      ) : null}
     </Pressable>
   );
-  if (!swipe) return <View style={styles.wrap}>{row}</View>;
+  if (!swipe) return row;
   const archived = !!card.archived_at;
   return (
-    <View style={styles.wrap}>
-      <ReanimatedSwipeable
-        ref={ref}
-        friction={1.5}
-        rightThreshold={40}
-        overshootRight={false}
-        renderRightActions={() => (
-          <View style={styles.actions}>
-            <Pressable
-              style={[styles.action, { backgroundColor: c.accent }]}
-              onPress={() => {
-                ref.current?.close();
-                if (archived) {
-                  archiveCard(card.id, false);
-                  void syncAutoReminders(card.id);
-                  toast({ text: 'Вернул из архива' });
-                } else {
-                  archiveCard(card.id);
-                  void cancelAllFor(card.id);
-                  toast({ text: `«${card.title}» в архиве`, action: { label: 'Вернуть', run: () => archiveCard(card.id, false) } });
-                }
-              }}
-            >
-              <Text style={{ fontSize: 18 }}>{archived ? '↩︎' : '🗄'}</Text>
-              <Text style={[styles.actionText, { color: c.accentText }]}>{archived ? 'Вернуть' : 'В архив'}</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.action, { backgroundColor: c.danger }]}
-              onPress={() => {
-                ref.current?.close();
-                confirmDelete(card);
-              }}
-            >
-              <Text style={{ fontSize: 18 }}>🗑</Text>
-              <Text style={[styles.actionText, { color: '#fff' }]}>Удалить</Text>
-            </Pressable>
-          </View>
-        )}
-      >
-        {row}
-      </ReanimatedSwipeable>
-    </View>
+    <ReanimatedSwipeable
+      ref={ref}
+      friction={1.5}
+      rightThreshold={40}
+      overshootRight={false}
+      renderRightActions={() => (
+        <View style={styles.actions}>
+          <Pressable
+            style={[styles.action, { backgroundColor: c.surface }]}
+            onPress={() => {
+              ref.current?.close();
+              if (archived) {
+                archiveCard(card.id, false);
+                void syncAutoReminders(card.id);
+                toast({ text: 'Вернул из архива' });
+              } else {
+                archiveCard(card.id);
+                void cancelAllFor(card.id);
+                toast({ text: `«${card.title}» в архиве`, action: { label: 'Вернуть', run: () => archiveCard(card.id, false) } });
+              }
+            }}
+          >
+            <Icon name={archived ? 'undo' : 'archive'} size={20} />
+            <Text style={[styles.actionText, { color: c.text }]}>{archived ? 'Вернуть' : 'В архив'}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.action, { backgroundColor: c.text }]}
+            onPress={() => {
+              ref.current?.close();
+              confirmDelete(card);
+            }}
+          >
+            <Icon name="trash" size={20} color={c.bg} />
+            <Text style={[styles.actionText, { color: c.bg }]}>Удалить</Text>
+          </Pressable>
+        </View>
+      )}
+    >
+      {row}
+    </ReanimatedSwipeable>
   );
-}
+});
+
+export const ROW_HEIGHT = 77;
 
 const styles = StyleSheet.create({
-  wrap: { marginHorizontal: 12, marginVertical: 4 },
-  row: { flexDirection: 'row', gap: 12, padding: 10, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' },
-  title: { fontSize: 16, fontWeight: '600', marginBottom: 2 },
-  retry: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  actions: { flexDirection: 'row', gap: 6, paddingLeft: 8 },
-  action: { width: 76, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  actionText: { fontSize: 12, fontWeight: '600' },
+  row: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingLeft: 22, height: ROW_HEIGHT },
+  body: { flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingRight: 22, borderBottomWidth: 1, gap: 10 },
+  title: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2, lineHeight: 22 },
+  hot: { position: 'absolute', left: -2, right: -2, bottom: 2, height: 9, borderRadius: 2 },
+  sub: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
+  retry: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row' },
+  action: { width: 84, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  actionText: { fontSize: 12, fontWeight: '700' },
 });

@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { db } from './db';
 import { log } from './db/log';
 import { ErrorBoundary } from './ErrorBoundary';
+import { OverlayFrame } from './components/OverlayFrame';
 import { NavProvider, useNav } from './nav';
 import { processQueue, watchNetwork } from './pipeline';
 import { seedTypes } from './types';
@@ -46,7 +47,7 @@ function Shell() {
   const nav = useNav();
   const { hasShareIntent, shareIntent, resetShareIntent, error } = useShareIntentContext();
   const stackLen = useRef(0);
-  stackLen.current = nav.stack.length;
+  stackLen.current = nav.stack.filter((o) => !o.leaving).length;
 
   // Каждое новое «Поделиться» открывает окно сохранения. Данные сразу копируем в экран и сбрасываем,
   // иначе следующее «Поделиться» (особенно после кнопки «назад») не замечалось.
@@ -87,13 +88,18 @@ function Shell() {
     return () => sub.remove();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const top = nav.stack[nav.stack.length - 1];
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <HomeScreen />
       {nav.stack.map((o, i) => (
-        <View key={o.k ?? i} style={[StyleSheet.absoluteFill, { backgroundColor: o.name === 'ask' ? 'transparent' : c.bg }, o !== top && { display: 'none' }]}>
+        <OverlayFrame
+          key={o.k ?? i}
+          bg={o.name === 'ask' ? 'transparent' : o.name === 'photo' ? '#000' : c.bg}
+          mode={o.name === 'ask' || o.name === 'photo' ? 'fade' : 'slide'}
+          leaving={o.leaving}
+          hidden={i < nav.stack.length - 3}
+        >
           <ErrorBoundary>
             {o.name === 'card' && <CardScreen id={o.id} />}
             {o.name === 'capture' && <CaptureScreen share={o.share} voice={o.voice} />}
@@ -107,7 +113,7 @@ function Shell() {
             {o.name === 'photo' && <PhotoScreen cardId={o.cardId} />}
             {o.name === 'ask' && <AskScreen />}
           </ErrorBoundary>
-        </View>
+        </OverlayFrame>
       ))}
     </View>
   );

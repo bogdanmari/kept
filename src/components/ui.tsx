@@ -1,33 +1,77 @@
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '../theme';
+import { Icon, type IconName } from './Icon';
+import { Text } from './Text';
 
-export function Header({ title, left, right }: { title: string; left?: ReactNode; right?: ReactNode }) {
+/** Старые подписи-эмодзи → иконки нового стиля. */
+const LABEL_ICON: Record<string, IconName> = {
+  '←': 'back', '✕': 'close', '⚙︎': 'gear', '⚙': 'gear', '↩︎': 'undo', '↩': 'undo', '🗄': 'archive', '📍': 'place', '🧭': 'route',
+  '⬆️': 'upload', '⬇️': 'download', '📋': 'clipboard', '↻': 'refresh', '🔄': 'refresh', '🖼': 'image', '📷': 'camera', '🗑': 'trash',
+  '🔍': 'search', '🗂️': 'project', '📅': 'cal', '✨': 'star', '🎙': 'mic', '🔔': 'bell', '✎': 'edit', '🔗': 'link', '💬': 'chat',
+  '⚠️': 'alert', '🤔': 'question', '⏳': 'clock', '✓': 'check', '🗺️': 'map',
+};
+
+/** «📋 Журнал ошибок» → иконка + текст. */
+function splitLabel(s: string): { icon: IconName | null; text: string } {
+  const m = /^(\S+)\s+(.*)$/.exec(s);
+  if (m && LABEL_ICON[m[1]]) return { icon: LABEL_ICON[m[1]], text: m[2] };
+  if (LABEL_ICON[s]) return { icon: LABEL_ICON[s], text: '' };
+  return { icon: null, text: s };
+}
+
+/** Шапка экрана как в журнале: строка кнопок, под ней крупный заголовок. */
+export function Header({ title, left, right, small }: { title: string; left?: ReactNode; right?: ReactNode; small?: boolean }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.header, { paddingTop: insets.top + 8, backgroundColor: c.bg }]}>
-      {left}
-      <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
-        {title}
-      </Text>
-      <View style={{ flexDirection: 'row', gap: 4 }}>{right}</View>
+    <View style={{ paddingTop: insets.top + 6, backgroundColor: c.bg }}>
+      <View style={styles.headerRow}>
+        {left ?? <View style={{ width: 40 }} />}
+        <View style={{ flex: 1 }} />
+        <View style={{ flexDirection: 'row', gap: 2 }}>{right}</View>
+      </View>
+      {title ? (
+        <Text style={[small ? styles.titleSmall : styles.title, { color: c.text }]} numberOfLines={1}>
+          {title}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
-export function IconButton({ label, onPress, size = 22 }: { label: string; onPress: () => void; size?: number }) {
+export function IconButton({ label, icon, onPress, size = 22, color }: { label?: string; icon?: IconName; onPress: () => void; size?: number; color?: string }) {
+  const c = useColors();
+  const name = icon ?? (label ? LABEL_ICON[label] : undefined);
+  return (
+    <Pressable onPress={onPress} hitSlop={10} style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: c.surface }]}>
+      {name ? <Icon name={name} size={size} color={color ?? c.text} /> : <Text style={{ fontSize: size, color: color ?? c.text }}>{label}</Text>}
+    </Pressable>
+  );
+}
+
+/** Круглая кнопка с обводкой (как 🎙 у поиска) или залитая (как «+»). */
+export function RoundButton({ icon, onPress, onLongPress, filled, size = 48 }: { icon: IconName; onPress: () => void; onLongPress?: () => void; filled?: boolean; size?: number }) {
   const c = useColors();
   return (
-    <Pressable onPress={onPress} hitSlop={10} style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: c.surfaceAlt }]}>
-      <Text style={{ fontSize: size, color: c.text }}>{label}</Text>
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      style={({ pressed }) => [
+        styles.round,
+        { width: size, height: size, borderRadius: size / 2, borderColor: c.line, opacity: pressed ? 0.75 : 1 },
+        filled && { backgroundColor: c.text, borderColor: c.text },
+      ]}
+    >
+      <Icon name={icon} size={icon === 'plus' ? 24 : 21} stroke={icon === 'plus' ? 2.6 : 2} color={filled ? c.lime : c.text} />
     </Pressable>
   );
 }
 
 export function Button({
   title,
+  icon,
   onPress,
   kind = 'primary',
   disabled,
@@ -35,6 +79,7 @@ export function Button({
   style,
 }: {
   title: string;
+  icon?: IconName;
   onPress: () => void;
   kind?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;
@@ -42,7 +87,9 @@ export function Button({
   style?: StyleProp<ViewStyle>;
 }) {
   const c = useColors();
-  const bg = kind === 'primary' ? c.accent : kind === 'danger' ? 'transparent' : kind === 'ghost' ? 'transparent' : c.surfaceAlt;
+  const parsed = splitLabel(title);
+  const ic = icon ?? parsed.icon;
+  const bg = kind === 'primary' ? c.accent : 'transparent';
   const fg = kind === 'primary' ? c.accentText : kind === 'danger' ? c.danger : c.text;
   return (
     <Pressable
@@ -50,54 +97,85 @@ export function Button({
       disabled={disabled || loading}
       style={({ pressed }) => [
         styles.btn,
-        { backgroundColor: bg, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 },
-        kind === 'danger' && { borderWidth: 1, borderColor: c.danger },
+        { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.75 : 1 },
+        kind === 'secondary' && { borderWidth: 1.5, borderColor: c.line },
+        kind === 'danger' && { borderWidth: 1.5, borderColor: c.danger },
+        kind === 'ghost' && { minHeight: 40, paddingHorizontal: 4 },
         style,
       ]}
     >
-      {loading ? <ActivityIndicator color={fg} /> : <Text style={[styles.btnText, { color: fg }]}>{title}</Text>}
+      {loading ? (
+        <ActivityIndicator color={fg} />
+      ) : (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {ic ? <Icon name={ic} size={19} color={fg} /> : null}
+          {parsed.text ? <Text style={[styles.btnText, { color: fg }]}>{parsed.text}</Text> : null}
+        </View>
+      )}
     </Pressable>
   );
 }
 
-export function Chip({ label, active, onPress, color }: { label: string; active?: boolean; onPress?: () => void; color?: string }) {
+export function Chip({ label, active, onPress, icon }: { label: string; active?: boolean; onPress?: () => void; color?: string; icon?: IconName }) {
   const c = useColors();
   return (
     <Pressable
       onPress={onPress}
-      style={[
+      style={({ pressed }) => [
         styles.chip,
-        { borderColor: active ? color ?? c.accent : c.border, backgroundColor: active ? (color ?? c.accent) + '22' : c.surface },
+        { borderColor: active ? c.text : c.border, backgroundColor: active ? c.text : c.bg, opacity: pressed ? 0.7 : 1 },
       ]}
     >
-      <Text style={{ color: active ? color ?? c.accent : c.text, fontSize: 14, fontWeight: active ? '600' : '400' }}>{label}</Text>
+      {icon ? <Icon name={icon} size={14} color={active ? c.bg : c.text} /> : null}
+      <Text style={{ color: active ? c.bg : c.text, fontSize: 14, fontWeight: '600' }}>{label}</Text>
     </Pressable>
   );
 }
 
 export function Empty({ icon, title, text }: { icon: string; title: string; text?: string }) {
   const c = useColors();
+  const name = LABEL_ICON[icon] ?? (icon as IconName);
   return (
     <View style={styles.empty}>
-      <Text style={{ fontSize: 44, marginBottom: 12 }}>{icon}</Text>
-      <Text style={{ fontSize: 18, fontWeight: '600', color: c.text, textAlign: 'center' }}>{title}</Text>
-      {text ? <Text style={{ marginTop: 8, color: c.textDim, textAlign: 'center', lineHeight: 20 }}>{text}</Text> : null}
+      <View style={[styles.emptyIcon, { borderColor: c.line }]}>
+        <Icon name={name} size={26} />
+      </View>
+      <Text style={{ fontSize: 20, fontWeight: '800', color: c.text, textAlign: 'center', letterSpacing: -0.4 }}>{title}</Text>
+      {text ? <Text style={{ marginTop: 8, color: c.textDim, textAlign: 'center', lineHeight: 21, fontSize: 15 }}>{text}</Text> : null}
     </View>
   );
 }
 
-export function SectionTitle({ children }: { children: ReactNode }) {
+export function SectionTitle({ children, action, onAction, flush }: { children: ReactNode; action?: string; onAction?: () => void; flush?: boolean }) {
   const c = useColors();
-  return <Text style={[styles.section, { color: c.textDim }]}>{children}</Text>;
+  return (
+    <View style={[styles.sectionRow, flush && { marginHorizontal: 0 }]}>
+      <Text style={[styles.section, { color: c.textDim }]}>{children}</Text>
+      {action ? (
+        <Pressable onPress={onAction} hitSlop={10}>
+          <Text style={{ color: c.text, fontSize: 14, fontWeight: '700' }}>{action}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+export function Divider({ inset = 22 }: { inset?: number }) {
+  const c = useColors();
+  return <View style={{ height: StyleSheet.hairlineWidth * 2, backgroundColor: c.border, marginHorizontal: inset }} />;
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 4 },
-  title: { flex: 1, fontSize: 24, fontWeight: '700', marginLeft: 4 },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  btn: { minHeight: 48, borderRadius: 14, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
-  btnText: { fontSize: 16, fontWeight: '600' },
-  chip: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 6 },
-  empty: { alignItems: 'center', justifyContent: 'center', padding: 32, paddingTop: 80 },
-  section: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 18, marginBottom: 6, marginHorizontal: 16 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, minHeight: 44 },
+  title: { fontSize: 38, fontWeight: '900', letterSpacing: -1.6, lineHeight: 42, paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10 },
+  titleSmall: { fontSize: 22, fontWeight: '800', letterSpacing: -0.6, paddingHorizontal: 20, paddingBottom: 8 },
+  iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  round: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  btn: { minHeight: 52, borderRadius: 26, paddingHorizontal: 22, alignItems: 'center', justifyContent: 'center' },
+  btnText: { fontSize: 16, fontWeight: '700' },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1.5, borderRadius: 18, paddingHorizontal: 13, paddingVertical: 7 },
+  empty: { alignItems: 'center', justifyContent: 'center', padding: 32, paddingTop: 70 },
+  emptyIcon: { width: 60, height: 60, borderRadius: 30, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 24, marginBottom: 6, marginHorizontal: 22 },
+  section: { fontSize: 13, fontWeight: '700' },
 });

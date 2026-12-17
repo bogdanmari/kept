@@ -114,7 +114,7 @@ export function createType(input: { id?: string; label: string; plural?: string;
   const color = PALETTE[allTypes().length % PALETTE.length];
   db().runSync(
     `INSERT OR IGNORE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)`,
-    id, input.label.trim(), (input.plural || input.label).trim(), input.icon?.trim() || '🔖', color, 'card', JSON.stringify(fields), input.hasPlace ? 1 : 0, nowIso(),
+    id, input.label.trim(), (input.plural || input.label).trim(), input.icon?.trim() || 'tag', color, 'card', JSON.stringify(fields), input.hasPlace ? 1 : 0, nowIso(),
   );
   cache = null;
   notifyChange();

@@ -59,9 +59,9 @@ export function BottomSheet({
   );
 
   return (
-    <Animated.View style={[styles.sheet, { height: h, backgroundColor: c.surface, borderColor: c.border }]}>
+    <Animated.View style={[styles.sheet, { height: h, backgroundColor: c.bg }]}>
       <View {...pan.panHandlers} style={styles.handleArea}>
-        <View style={[styles.handle, { backgroundColor: c.border }]} />
+        <View style={[styles.handle, { backgroundColor: c.text, opacity: 0.25 }]} />
       </View>
       <View style={{ flex: 1 }}>{expanded ? full : compact}</View>
     </Animated.View>
@@ -69,7 +69,7 @@ export function BottomSheet({
 }
 
 const styles = StyleSheet.create({
-  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: StyleSheet.hairlineWidth, elevation: 12, overflow: 'hidden' },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, elevation: 16, overflow: 'hidden' },
   handleArea: { height: 28, alignItems: 'center', justifyContent: 'center' },
   handle: { width: 44, height: 5, borderRadius: 3 },
 });

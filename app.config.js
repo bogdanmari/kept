@@ -14,7 +14,7 @@ module.exports = {
       package: 'app.kept.proto',
       versionCode: buildNumber,
       adaptiveIcon: {
-        backgroundColor: '#2F6B4F',
+        backgroundColor: '#FFFFFF',
         foregroundImage: './assets/android-icon-foreground.png',
         backgroundImage: './assets/android-icon-background.png',
         monochromeImage: './assets/android-icon-monochrome.png',
@@ -44,7 +44,7 @@ module.exports = {
         'expo-audio',
         { microphonePermission: 'Kept записывает голосовые заметки.' },
       ],
-      ['expo-notifications', { color: '#2F6B4F' }],
+      ['expo-notifications', { color: '#0A0A0A' }],
       '@maplibre/maplibre-react-native',
       [
         'expo-location',
@@ -58,6 +58,14 @@ module.exports = {
         },
       ],
       './plugins/withProcessText',
+      [
+        'expo-font',
+        {
+          fonts: ['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold', '900Black'].map(
+            (w) => `./node_modules/@expo-google-fonts/onest/${w}/Onest_${w}.ttf`,
+          ),
+        },
+      ],
       [
         'expo-build-properties',
         { android: { usesCleartextTraffic: false } },

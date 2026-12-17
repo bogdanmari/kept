@@ -1,6 +1,8 @@
 import { Camera, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../components/Text';
+import { Icon } from '../components/Icon';
 import { openRoute } from '../lib/route';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { allCards } from '../cards';
@@ -69,7 +71,7 @@ export function MapScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Карта" left={<IconButton label="←" onPress={nav.pop} />} />
+      <Header title="Карта" small left={<IconButton label="←" onPress={nav.pop} />} />
       <View style={{ flex: 1 }}>
         <Map
           style={{ flex: 1 }}
@@ -89,31 +91,28 @@ export function MapScreen() {
           ) : null}
           {pts.map((p) => (
             <Marker key={p.id} id={p.id} lngLat={[p.lon!, p.lat!]} onPress={() => setSelId(p.id)}>
-              <Pin color={typeMeta(p.type).color} selected={p.id === selId} />
+              <Pin color={c.text} selected={p.id === selId} />
             </Marker>
           ))}
         </Map>
-        {present.length > 1 && !sel ? (
-          <View style={[styles.legend, { backgroundColor: c.surface }]}>
-            {present.map((t) => (
-              <View key={t.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.color }} />
-                <Text style={{ color: c.text, fontSize: 12 }}>{t.label}</Text>
-              </View>
-            ))}
+        {pts.length && !sel ? (
+          <View style={[styles.legend, { backgroundColor: c.text }]}>
+            <Text style={{ color: c.bg, fontSize: 13, fontWeight: '700' }}>
+              {pts.length} {present.length === 1 ? present[0].plural.toLowerCase() : 'на карте'}
+            </Text>
           </View>
         ) : null}
         {!pts.length ? (
-          <View style={[styles.hint, { backgroundColor: c.surface }]}>
-            <Text style={{ color: c.text }}>Здесь появятся места и площадки событий из твоих карточек.</Text>
+          <View style={[styles.hint, { backgroundColor: c.bg }]}>
+            <Text style={{ color: c.text, fontWeight: '600' }}>Здесь появятся места и площадки событий из твоих карточек.</Text>
           </View>
         ) : null}
         {me && !sel ? (
           <Pressable
-            style={[styles.meBtn, { backgroundColor: c.surface, bottom: insets.bottom + 20 }]}
+            style={[styles.meBtn, { backgroundColor: c.bg, borderColor: c.line, bottom: insets.bottom + 20 }]}
             onPress={() => cam.current?.flyTo({ center: [me.lon, me.lat], zoom: 14 })}
           >
-            <Text style={{ fontSize: 20 }}>📍</Text>
+            <Icon name="locate" size={22} />
           </Pressable>
         ) : null}
         {sel ? (
@@ -121,11 +120,11 @@ export function MapScreen() {
             key={sel.id}
             onClose={() => setSelId(null)}
             compact={
-              <View style={{ paddingHorizontal: 16 }}>
+              <View style={{ paddingHorizontal: 22 }}>
                 <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
                   <Thumb card={sel} size={56} />
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: c.text, fontSize: 17, fontWeight: '600' }} numberOfLines={2}>
+                    <Text style={{ color: c.text, fontSize: 20, fontWeight: '800', letterSpacing: -0.4 }} numberOfLines={2}>
                       {sel.title}
                     </Text>
                     <Text style={{ color: c.textDim }} numberOfLines={2}>
@@ -135,7 +134,7 @@ export function MapScreen() {
                   <IconButton label="✕" size={18} onPress={() => setSelId(null)} />
                 </View>
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-                  <Button title="Маршрут" style={{ flex: 1 }} onPress={() => openRoute(sel.lat!, sel.lon!)} />
+                  <Button title="Маршрут" icon="route" style={{ flex: 1 }} onPress={() => openRoute(sel.lat!, sel.lon!)} />
                 </View>
                 <Text style={{ color: c.textDim, fontSize: 12, textAlign: 'center', marginTop: 8 }}>Потяни вверх, чтобы открыть карточку</Text>
               </View>
@@ -149,7 +148,7 @@ export function MapScreen() {
 }
 
 const styles = StyleSheet.create({
-  legend: { position: 'absolute', top: 10, left: 10, right: 90, flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 8, borderRadius: 10, elevation: 2 },
-  hint: { position: 'absolute', top: 10, left: 10, right: 10, padding: 12, borderRadius: 10, elevation: 2 },
-  meBtn: { position: 'absolute', right: 14, width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', elevation: 4 },
+  legend: { position: 'absolute', top: 12, left: 14, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18 },
+  hint: { position: 'absolute', top: 12, left: 14, right: 14, padding: 14, borderRadius: 18, elevation: 2 },
+  meBtn: { position: 'absolute', right: 16, width: 50, height: 50, borderRadius: 25, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', elevation: 3 },
 });

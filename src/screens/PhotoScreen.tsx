@@ -1,10 +1,12 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { addCorrection, getCard } from '../cards';
 import { errorMessage, log } from '../db/log';
 import { ZoomImage } from '../components/ZoomImage';
+import { Icon } from '../components/Icon';
 import { useLive } from '../hooks';
 import { useNav } from '../nav';
 import { useToast } from '../toast';
@@ -78,26 +80,30 @@ export function PhotoScreen({ cardId }: { cardId: string }) {
       )}
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
         <Pressable onPress={nav.pop} style={styles.btn} hitSlop={10}>
-          <Text style={styles.btnText}>✕</Text>
+          <Icon name="close" size={20} color="#fff" />
         </Pressable>
       </View>
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
         {img ? (
           <>
             <Pressable onPress={replace} style={styles.action}>
-              <Text style={styles.btnText}>🔄 Заменить</Text>
+              <Icon name="refresh" size={18} color="#fff" />
+              <Text style={styles.btnText}>Заменить</Text>
             </Pressable>
             <Pressable onPress={remove} style={styles.action}>
-              <Text style={styles.btnText}>🗑 Убрать</Text>
+              <Icon name="trash" size={18} color="#fff" />
+              <Text style={styles.btnText}>Убрать</Text>
             </Pressable>
           </>
         ) : (
           <>
             <Pressable onPress={() => void pick(false)} style={styles.action}>
-              <Text style={styles.btnText}>🖼 Галерея</Text>
+              <Icon name="image" size={18} color="#fff" />
+              <Text style={styles.btnText}>Галерея</Text>
             </Pressable>
             <Pressable onPress={() => void pick(true)} style={styles.action}>
-              <Text style={styles.btnText}>📷 Камера</Text>
+              <Icon name="camera" size={18} color="#fff" />
+              <Text style={styles.btnText}>Камера</Text>
             </Pressable>
           </>
         )}
@@ -109,7 +115,7 @@ export function PhotoScreen({ cardId }: { cardId: string }) {
 const styles = StyleSheet.create({
   top: { position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 12, flexDirection: 'row' },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: 12, paddingHorizontal: 16 },
-  btn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' },
-  action: { flex: 1, paddingVertical: 14, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center' },
-  btnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  btn: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
+  action: { flex: 1, flexDirection: 'row', gap: 8, height: 52, borderRadius: 26, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.7)', alignItems: 'center', justifyContent: 'center' },
+  btnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
 });

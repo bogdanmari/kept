@@ -3,7 +3,7 @@ import type { ShareIntent } from 'expo-share-intent';
 
 export type Space = 'want' | 'calendar' | 'map' | 'archive';
 
-export type Overlay = { k?: number } & (
+export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'card'; id: string }
   | { name: 'capture'; share?: ShareIntent | null; voice?: boolean }
   | { name: 'space'; space: Space }
@@ -30,9 +30,19 @@ const Ctx = createContext<Nav | null>(null);
 export function NavProvider({ children }: { children: ReactNode }) {
   const [stack, setStack] = useState<Overlay[]>([]);
   const push = useCallback((o: Overlay) => setStack((s) => [...s, withKey(o)]), []);
-  const pop = useCallback(() => setStack((s) => (s.length ? s.slice(0, -1) : s)), []);
+    // Уходящий экран ещё ~200 мс доигрывает анимацию, потом убирается
+  const pop = useCallback(() => {
+    setStack((s) => {
+      const i = s.map((o) => !o.leaving).lastIndexOf(true);
+      if (i < 0) return s;
+      const k = s[i].k;
+      setTimeout(() => setStack((cur) => cur.filter((o) => o.k !== k)), 200);
+      return s.map((o, j) => (j === i ? { ...o, leaving: true } : o));
+    });
+  }, []);
   const replaceTop = useCallback(
-    (o: Overlay) => setStack((s) => (s.length && s[s.length - 1].name === o.name ? [...s.slice(0, -1), withKey(o)] : [...s, withKey(o)])),
+    (o: Overlay) =>
+      setStack((s) => (s.length && s[s.length - 1].name === o.name && !s[s.length - 1].leaving ? [...s.slice(0, -1), withKey(o)] : [...s, withKey(o)])),
     [],
   );
   const value = useMemo(() => ({ stack, push, pop, replaceTop }), [stack, push, pop, replaceTop]);

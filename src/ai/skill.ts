@@ -1,5 +1,6 @@
 // Навык — это инструкция для ИИ, а не код. Хранится как данные.
 import type { CardTypeDef } from '../types';
+import { iconSchema } from './icons';
 
 export type Skill = {
   id: string;
@@ -54,7 +55,7 @@ const SCHEMA = {
           id: str('латиницей, например product'),
           label: str('Название типа в единственном числе, например «Товар»'),
           plural: str('Во множественном числе, например «Товары»'),
-          icon: str('Один эмодзи'),
+          icon: iconSchema(),
           has_place: { type: 'boolean', description: 'У таких объектов обычно есть адрес' },
           fields: {
             type: 'array',
@@ -116,7 +117,7 @@ export const ARCHIVIST: Skill = {
     },
     {
       input: 'Ссылка: https://www.ozon.ru/product/kofemolka-123\nЗаголовок страницы: Кофемолка Timemore C3, 6 490 ₽',
-      output: { new_types: [{ id: 'product', label: 'Товар', plural: 'Товары', icon: '🛍️', has_place: false, fields: [{ key: 'price', label: 'Цена', kind: 'text' }, { key: 'shop', label: 'Магазин', kind: 'text' }] }], cards: [{ type: 'product', title: 'Кофемолка Timemore C3', summary: 'Ручная кофемолка, хочу купить', confidence: 0.9, tags: ['кофе'], fields: [{ key: 'price', value: '6 490 ₽' }, { key: 'shop', value: 'Ozon' }] }] },
+      output: { new_types: [{ id: 'product', label: 'Товар', plural: 'Товары', icon: 'product', has_place: false, fields: [{ key: 'price', label: 'Цена', kind: 'text' }, { key: 'shop', label: 'Магазин', kind: 'text' }] }], cards: [{ type: 'product', title: 'Кофемолка Timemore C3', summary: 'Ручная кофемолка, хочу купить', confidence: 0.9, tags: ['кофе'], fields: [{ key: 'price', value: '6 490 ₽' }, { key: 'shop', value: 'Ozon' }] }] },
     },
   ],
 };
