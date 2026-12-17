@@ -100,6 +100,9 @@ export function slugify(s: string): string {
 
 /** Новый тип, который предложил ИИ (или человек). Возвращает id. */
 export function createType(input: { id?: string; label: string; plural?: string; icon?: string; fields?: Partial<TypeField>[]; hasPlace?: boolean }): string {
+  const norm = (x?: string) => (x ?? '').trim().toLowerCase();
+  const same = allTypes().find((t) => [norm(t.label), norm(t.plural)].some((v) => v && (v === norm(input.label) || v === norm(input.plural))));
+  if (same) return same.id;
   let id = slugify(input.id || input.label);
   if (typeExists(id)) return id;
   if (id === 'card') id = 'card_2';

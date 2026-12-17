@@ -1,6 +1,6 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { addCorrection, aiHistory, archiveCard, correctedFields, getCard, relatedCards, setEnrichment, assembleCard, type Card } from '../cards';
@@ -20,6 +20,7 @@ import { typeMeta, useColors } from '../theme';
 import { addTypeField, allTypes, removeTypeField, renameTypeField, type TypeField } from '../types';
 import { useToast } from '../toast';
 import { openRoute } from '../lib/route';
+import { setOpenCard } from '../notify';
 
 function pickDateTime(initial: Date, withTime: boolean, onPick: (d: Date, withTime: boolean) => void) {
   if (Platform.OS !== 'android') return;
@@ -215,6 +216,10 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
   const [editType, setEditType] = useState(false);
   const [showPlace, setShowPlace] = useState(false);
   const close = onClose ?? nav.pop;
+  useEffect(() => {
+    setOpenCard(id);
+    return () => setOpenCard(null);
+  }, [id]);
 
   if (!card) {
     return (
@@ -285,11 +290,23 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
         <Header title={`${m.icon} ${m.label}`} left={<IconButton label="←" onPress={close} />} right={<IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />} />
       )}
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
-        {img ? <Image source={{ uri: img }} style={styles.hero} resizeMode="cover" /> : null}
+        {img ? (
+          <Pressable onPress={() => nav.push({ name: 'photo', cardId: card.id })}>
+            <Image source={{ uri: img }} style={styles.hero} resizeMode="cover" />
+          </Pressable>
+        ) : null}
         <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
-          {!img ? <Thumb card={card} size={56} /> : null}
+          {!img ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Thumb card={card} size={56} />
+              <Chip label="＋ Фото" onPress={() => nav.push({ name: 'photo', cardId: card.id })} />
+            </View>
+          ) : null}
           <Text style={[styles.h1, { color: c.text }]}>{card.title || 'Без названия'}</Text>
           {card.summary ? <Text style={{ color: c.textDim, fontSize: 15 }}>{card.summary}</Text> : null}
+          {Array.isArray(card.props.instructions) && card.props.instructions.length ? (
+            <Text style={{ color: c.accent, fontSize: 13, marginTop: 4 }}>✓ {(card.props.instructions as string[]).join(' · ')}</Text>
+          ) : null}
           {card.archived_at ? <Text style={{ color: c.warn, marginTop: 6 }}>🗄 В архиве с {formatDateTime(card.archived_at)}</Text> : null}
 
           {card.state === 'pending' ? (

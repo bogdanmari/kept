@@ -44,6 +44,7 @@ export async function exportBackup(): Promise<{ cards: number; files: number }> 
   const zip: Zippable = { 'data.json': strToU8(json) };
   const files: Zippable = {};
   collectFiles(new Directory(Paths.document, 'originals'), 'originals/', files);
+  collectFiles(new Directory(Paths.document, 'card-photos'), 'card-photos/', files);
   Object.assign(zip, files);
   const bytes = zipSync(zip, { level: 6 });
   const stamp = new Date().toISOString().slice(0, 10);
@@ -68,7 +69,7 @@ export async function importBackup(): Promise<{ cards: number; files: number } |
 
   let fileCount = 0;
   for (const [path, bytes] of Object.entries(entries)) {
-    if (!path.startsWith('originals/') || path.endsWith('/')) continue;
+    if (!(path.startsWith('originals/') || path.startsWith('card-photos/')) || path.endsWith('/')) continue;
     const parts = path.split('/');
     const name = parts.pop()!;
     const dir = new Directory(Paths.document, ...parts);

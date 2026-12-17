@@ -4,6 +4,7 @@
   "main": "index.ts",
   "dependencies": {
     "@maplibre/maplibre-react-native": "^11.5.2",
+    "@mattermost/react-native-paste-input": "2.0.1",
     "@react-native-community/datetimepicker": "9.2.1",
     "expo": "~58.1.4",
     "expo-audio": "~58.0.12",

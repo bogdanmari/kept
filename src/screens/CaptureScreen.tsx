@@ -1,8 +1,11 @@
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import PasteInput, { type PastedFile } from '@mattermost/react-native-paste-input';
+import * as Clipboard from 'expo-clipboard';
+import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import type { ShareIntent } from 'expo-share-intent';
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, BackHandler, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage, log } from '../db/log';
 import { Button, Header, IconButton } from '../components/ui';
@@ -89,6 +92,46 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
   useEffect(() => {
     void currentCoords({ ask: false });
   }, []);
+
+  // Картинка из буфера обмена: «Вставить» в поле текста или запасная кнопка
+  const [clipImage, setClipImage] = useState(false);
+  useEffect(() => {
+    if (fromShare) return;
+    const check = () => void Clipboard.hasImageAsync().then(setClipImage).catch(() => setClipImage(false));
+    check();
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && check());
+    return () => sub.remove();
+  }, [fromShare]);
+  const onPaste = (error: string | null | undefined, files: PastedFile[]) => {
+    if (error) {
+      log('warn', 'Вставка файла не удалась', error);
+      toast({ text: `Вставка: ${error}` });
+      return;
+    }
+    const imgs = files.filter((f) => (f.type ?? '').startsWith('image/'));
+    if (!imgs.length) {
+      toast({ text: 'Можно вставить только картинку' });
+      return;
+    }
+    setPhotos((p) => [...p, ...imgs.map((f) => ({ path: f.uri, mimeType: f.type, fileName: f.fileName }))]);
+  };
+  const pasteFromClipboard = async () => {
+    try {
+      const img = await Clipboard.getImageAsync({ format: 'jpeg', jpegQuality: 0.9 });
+      if (!img) {
+        toast({ text: 'В буфере нет картинки' });
+        return;
+      }
+      const f = new File(Paths.cache, `paste-${Date.now()}.jpg`);
+      f.create();
+      f.writeSync(img.data.replace(/^data:image\/\w+;base64,/, ''), { encoding: 'base64' });
+      setPhotos((p) => [...p, { path: f.uri, mimeType: 'image/jpeg', fileName: 'paste.jpg' }]);
+      setClipImage(false);
+    } catch (e) {
+      log('error', 'Не удалось вставить картинку', e);
+      toast({ text: `Не получилось: ${errorMessage(e)}` });
+    }
+  };
 
   useEffect(() => {
     if (voice && !startedVoice.current) {
@@ -191,9 +234,10 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
             {!files.length && !url && !sharedText ? <Text style={{ color: c.textDim }}>Пустое сообщение</Text> : null}
           </View>
         ) : (
-          <TextInput
+          <PasteInput
             value={text}
             onChangeText={setText}
+            onPaste={onPaste}
             placeholder={'Что хочешь запомнить?\nНапример: «Посоветовали сериал Сёгун, посмотреть с женой»'}
             placeholderTextColor={c.textDim}
             multiline
@@ -203,6 +247,11 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
         )}
         {!fromShare ? (
           <>
+            {clipImage ? (
+              <Pressable onPress={pasteFromClipboard} style={[styles.src, { backgroundColor: c.surfaceAlt, flex: 0 }]}>
+                <Text style={{ color: c.text, fontSize: 15 }}>📋 Вставить картинку из буфера</Text>
+              </Pressable>
+            ) : null}
             {photos.length ? (
               <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
                 {photos.map((p, i) => (

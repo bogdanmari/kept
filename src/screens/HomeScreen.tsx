@@ -26,6 +26,7 @@ export function HomeScreen() {
   const [q, setQ] = useState('');
   const [type, setType] = useState<string | null>(null);
   const [period, setPeriod] = useState<'all' | 'future' | 'past'>('all');
+  const [focused, setFocused] = useState(false);
 
   const cards = useLive(() => allCards(true)) ?? [];
 
@@ -62,17 +63,6 @@ export function HomeScreen() {
 
   const header = (
     <View>
-      <View style={{ paddingHorizontal: 12 }}>
-        <TextInput
-          value={q}
-          onChangeText={setQ}
-          placeholder="🔍  Поиск: «грузин гоча»"
-          placeholderTextColor={c.textDim}
-          style={[styles.input, { backgroundColor: c.surface, color: c.text, borderColor: c.border }]}
-          returnKeyType="search"
-          autoCorrect={false}
-        />
-      </View>
       {types.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingVertical: 10 }}>
           {types.map((t) => (
@@ -127,13 +117,36 @@ export function HomeScreen() {
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
         <Text style={[styles.logo, { color: c.text }]}>Kept</Text>
         <IconButton label="⚙︎" onPress={() => nav.push({ name: 'settings' })} />
-        <Pressable
-          onPress={() => nav.push({ name: 'capture' })}
-          onLongPress={() => nav.push({ name: 'capture', voice: true })}
-          style={({ pressed }) => [styles.plus, { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 }]}
-        >
-          <Text style={{ fontSize: 26, color: c.accentText, marginTop: -2 }}>+</Text>
-        </Pressable>
+      </View>
+      <View style={styles.searchRow}>
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          placeholder="🔍  Поиск: «грузин гоча»"
+          placeholderTextColor={c.textDim}
+          style={[styles.input, { flex: 1, backgroundColor: c.surface, color: c.text, borderColor: c.border }]}
+          returnKeyType="search"
+          autoCorrect={false}
+        />
+        {!focused && !q ? (
+          <>
+            <Pressable
+              onPress={() => nav.push({ name: 'ask' })}
+              style={({ pressed }) => [styles.round, { backgroundColor: c.surfaceAlt, opacity: pressed ? 0.8 : 1 }]}
+            >
+              <Text style={{ fontSize: 20 }}>🎙</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => nav.push({ name: 'capture' })}
+              onLongPress={() => nav.push({ name: 'capture', voice: true })}
+              style={({ pressed }) => [styles.round, { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 }]}
+            >
+              <Text style={{ fontSize: 26, color: c.accentText, marginTop: -2 }}>+</Text>
+            </Pressable>
+          </>
+        ) : null}
       </View>
       <FlatList
         data={data}
@@ -157,7 +170,8 @@ export function HomeScreen() {
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 10, gap: 6 },
   logo: { flex: 1, fontSize: 28, fontWeight: '800' },
-  plus: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', elevation: 3 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  round: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
   input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8 },
   tile: { width: '46%', flexGrow: 1, margin: 4, padding: 14, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },

@@ -4,7 +4,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { db, notifyChange, nowIso } from './db';
 import { errorMessage, log } from './db/log';
 import { ulid } from './lib/ids';
-import { todayContext } from './lib/dates';
+import { formatDate, parseLocal, todayContext } from './lib/dates';
 import { fetchPage, geocode, openLibraryLookup, reverseGeocode, wikiLookup } from './lib/web';
 import { AiError, type AiPart } from './ai/provider';
 import { GeminiProvider } from './ai/gemini';
@@ -12,13 +12,17 @@ import { ARCHIVIST } from './ai/skill';
 import { FALLBACK_MODEL, getApiKey, getModel } from './settings';
 import { aiCards, assembleCard, getCard, setEnrichment, setState, type CardRow } from './cards';
 import { allTypes, createType, getType } from './types';
+import { notifyFailed, notifyInfo, notifyReady } from './notify';
+import { COMMAND_HINT, INTENT } from './ai/intent';
+import type { AiProvider } from './ai/provider';
+import { addReminder, remindersFor } from './reminders';
 import { getOriginal, type Original } from './originals';
 import { syncAutoReminders } from './reminders';
 
 let running = false;
 let pausedUntil = 0;
 
-async function provider() {
+export async function provider() {
   const model = await getModel();
   return new GeminiProvider(await getApiKey(), model, model === FALLBACK_MODEL ? 'gemini-flash-lite-latest' : FALLBACK_MODEL);
 }
@@ -110,6 +114,64 @@ async function locationContext(o: Original): Promise<string> {
   return `Пользователь при сохранении находился здесь: ${o.lat.toFixed(4)}, ${o.lon.toFixed(4)}${city ? ` (город ${city})` : ''}.`;
 }
 
+
+type IntentResult = {
+  forcedType: string | null;
+  done: string[];
+  reminders: Date[];
+  noCard: boolean;
+  transcript: string | null;
+  content: string | null;
+};
+
+/** Слой 0: разбор указаний человека. Указания выполняет код, и всегда первыми. */
+async function runIntent(o: Original, parts: AiPart[], p: AiProvider, context: string): Promise<IntentResult | null> {
+  const words = [o.kind === 'text' ? o.text : null, o.note].filter(Boolean).join('\n');
+  const audio = parts.filter((x) => x.kind === 'media' && (x.label === 'audio' || x.label === 'note'));
+  const types = allTypes();
+  const low = words.toLowerCase();
+  const hint = COMMAND_HINT.test(words) || types.some((t) => low.includes(t.plural.toLowerCase()) || low.includes(t.label.toLowerCase()));
+  if (!audio.length && !(words && hint)) return null;
+  const extra = [o.url ? `Кроме слов, человек поделился ссылкой: ${o.url}` : null, o.kind === 'photo' ? 'Кроме слов, человек сохранил картинку.' : null]
+    .filter(Boolean)
+    .join('\n');
+  const input: AiPart[] = [{ kind: 'text', text: `Слова человека: ${words || '(в голосовом ниже)'}${extra ? '\n' + extra : ''}` }, ...audio];
+  let json: Record<string, any>;
+  try {
+    json = (await p.classify({ parts: input, context, types }, INTENT)).json;
+  } catch (e) {
+    log('warn', 'Разбор указаний не удался, идём без него', errorMessage(e));
+    return null;
+  }
+  const r: IntentResult = { forcedType: null, done: [], reminders: [], noCard: false, transcript: json.transcript || null, content: json.content || null };
+  for (const c of (Array.isArray(json.commands) ? json.commands : []) as any[]) {
+    if (c?.action === 'create_type' && c.type_label) {
+      const existed = allTypes().some((t) => [t.label, t.plural].some((v) => v.toLowerCase() === String(c.type_label).toLowerCase() || v.toLowerCase() === String(c.type_plural ?? '').toLowerCase()));
+      const id = createType({ label: c.type_label, plural: c.type_plural, icon: c.icon, fields: c.fields, hasPlace: !!c.has_place });
+      r.forcedType = id;
+      r.done.push(existed ? `Положено в «${getType(id).plural}»` : `Создан тип «${getType(id).plural}»`);
+    } else if (c?.action === 'use_type' && c.type_id) {
+      const t = allTypes().find((x) => x.id === c.type_id || x.label.toLowerCase() === String(c.type_id).toLowerCase() || x.plural.toLowerCase() === String(c.type_id).toLowerCase());
+      if (t) {
+        r.forcedType = t.id;
+        r.done.push(`Положено в «${t.plural}»`);
+      }
+    } else if (c?.action === 'remind' && c.remind_at) {
+      const d = parseLocal(String(c.remind_at));
+      if (d && d.getTime() > Date.now()) {
+        r.reminders.push(d);
+        r.done.push(`Напомню ${formatDate(String(c.remind_at))}`);
+      }
+    } else if (c?.action === 'no_card') {
+      r.noCard = true;
+    }
+  }
+  // Карточку не делаем, только если сохранять действительно нечего
+  if (r.noCard && (r.content || o.url || o.kind === 'photo')) r.noCard = false;
+  log('ai', `Указания: ${r.done.join('; ') || 'нет'}`, json);
+  return r;
+}
+
 /** Обрабатывает одно сохранение: ИИ → одна или несколько карточек → опознание → напоминания. */
 export async function processCard(cardId: string): Promise<void> {
   const d = db();
@@ -122,9 +184,26 @@ export async function processCard(cardId: string): Promise<void> {
   }
   d.runSync('UPDATE cards SET attempts = attempts + 1 WHERE original_id = ?', o.id);
   const enr: [string, unknown][] = [];
-  const parts = await buildInput(o, enr);
+  let parts = await buildInput(o, enr);
   const p = await provider();
-  const context = [todayContext(), await locationContext(o)].filter(Boolean).join('\n');
+  let context = [todayContext(), await locationContext(o)].filter(Boolean).join('\n');
+  const intent = await runIntent(o, parts, p, context);
+  if (intent?.noCard) {
+    // Было только указание («создай категорию Проекты»): карточку не создаём, оригинал остаётся
+    d.runSync('DELETE FROM cards WHERE original_id = ?', o.id);
+    notifyChange();
+    if (intent.done.length) void notifyInfo('Готово', intent.done.join('\n'));
+    return;
+  }
+  if (intent) {
+    if (intent.done.length) context += `\nУказания человека уже выполнены приложением, это не содержимое: ${intent.done.join('; ')}.`;
+    if (intent.forcedType) context += `\nТип первой карточки обязательно «${intent.forcedType}» (человек сам так сказал).`;
+    if (intent.content) context += `\nЧто человек сохраняет, без указаний: ${intent.content}`;
+    if (intent.transcript) {
+      // Голос уже расшифрован: второй раз звук не отправляем
+      parts = [...parts.filter((x) => !(x.kind === 'media' && (x.label === 'audio' || x.label === 'note'))), { kind: 'text', text: `Расшифровка голоса: ${intent.transcript}` }];
+    }
+  }
   let result;
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -154,6 +233,8 @@ export async function processCard(cardId: string): Promise<void> {
     }
   }
   const items = aiCards(json);
+  if (intent?.forcedType && items[0]) items[0].type = intent.forcedType;
+  if (intent?.transcript && !json.transcript) json.transcript = intent.transcript;
   log('ai', `Ответ ИИ (${result.model}): ${items.map((c) => `«${String(c.title)}»`).join(', ')}`, { input: parts.filter((x) => x.kind === 'text'), output: json });
   d.runSync(
     'INSERT INTO ai_results(id, card_id, original_id, skill_id, skill_version, model, raw_json, created_at) VALUES (?,?,?,?,?,?,?,?)',
@@ -176,6 +257,7 @@ export async function processCard(cardId: string): Promise<void> {
   }
   for (const id of ids) {
     for (const [field, value] of enr) setEnrichment(id, field, value, 'page');
+    setEnrichment(id, 'props.instructions', intent?.done.length ? intent.done : null, 'intent');
     assembleCard(id);
     setState(id, 'ready', null);
   }
@@ -194,7 +276,12 @@ export async function processCard(cardId: string): Promise<void> {
       log('warn', 'Напоминания не поставлены', errorMessage(e));
     }
   }
+  if (intent?.reminders.length && ids[0]) {
+    const have = new Set(remindersFor(ids[0]).map((r) => new Date(r.fire_at).getTime()));
+    for (const at of intent.reminders) if (!have.has(at.getTime())) await addReminder(ids[0], at);
+  }
   notifyChange();
+  void notifyReady(ids);
 }
 
 /** Опознание во внешних базах. Не обязательно: при ошибке карточка остаётся как есть. */
@@ -288,6 +375,7 @@ export async function processQueue(): Promise<void> {
         }
         db().runSync("UPDATE cards SET state = 'error', error = ? WHERE original_id = (SELECT original_id FROM cards WHERE id = ?) AND state = 'pending'", msg, next.id);
         notifyChange();
+        void notifyFailed(next.id, msg);
       }
     }
   } finally {

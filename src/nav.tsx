@@ -3,27 +3,39 @@ import type { ShareIntent } from 'expo-share-intent';
 
 export type Space = 'want' | 'calendar' | 'map' | 'archive';
 
-export type Overlay =
+export type Overlay = { k?: number } & (
   | { name: 'card'; id: string }
   | { name: 'capture'; share?: ShareIntent | null; voice?: boolean }
   | { name: 'space'; space: Space }
   | { name: 'pickLocation'; cardId: string }
   | { name: 'settings' }
-  | { name: 'journal' };
+  | { name: 'journal' }
+  | { name: 'photo'; cardId: string }
+  | { name: 'ask' }
+);
+
+let seq = 0;
+const withKey = (o: Overlay): Overlay => ({ ...o, k: ++seq });
 
 type Nav = {
   stack: Overlay[];
   push: (o: Overlay) => void;
   pop: () => void;
+  /** Заменяет верхний экран, если он того же вида, иначе кладёт новый. */
+  replaceTop: (o: Overlay) => void;
 };
 
 const Ctx = createContext<Nav | null>(null);
 
 export function NavProvider({ children }: { children: ReactNode }) {
   const [stack, setStack] = useState<Overlay[]>([]);
-  const push = useCallback((o: Overlay) => setStack((s) => [...s, o]), []);
+  const push = useCallback((o: Overlay) => setStack((s) => [...s, withKey(o)]), []);
   const pop = useCallback(() => setStack((s) => (s.length ? s.slice(0, -1) : s)), []);
-  const value = useMemo(() => ({ stack, push, pop }), [stack, push, pop]);
+  const replaceTop = useCallback(
+    (o: Overlay) => setStack((s) => (s.length && s[s.length - 1].name === o.name ? [...s.slice(0, -1), withKey(o)] : [...s, withKey(o)])),
+    [],
+  );
+  const value = useMemo(() => ({ stack, push, pop, replaceTop }), [stack, push, pop, replaceTop]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

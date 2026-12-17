@@ -12,7 +12,10 @@ import { NavProvider, useNav } from './nav';
 import { processQueue, watchNetwork } from './pipeline';
 import { seedTypes } from './types';
 import { currentCoords } from './location';
-import { initNotifications } from './reminders';
+import { ensurePermission, initNotifications } from './reminders';
+import { initReadyChannel } from './notify';
+import { AskScreen } from './screens/AskScreen';
+import { PhotoScreen } from './screens/PhotoScreen';
 import { ArchiveScreen } from './screens/ArchiveScreen';
 import { CalendarScreen } from './screens/CalendarScreen';
 import { CaptureScreen } from './screens/CaptureScreen';
@@ -45,12 +48,15 @@ function Shell() {
   const stackLen = useRef(0);
   stackLen.current = nav.stack.length;
 
+  // Каждое новое «Поделиться» открывает окно сохранения. Данные сразу копируем в экран и сбрасываем,
+  // иначе следующее «Поделиться» (особенно после кнопки «назад») не замечалось.
   useEffect(() => {
-    if (hasShareIntent) {
-      log('info', 'Получено через «Поделиться»', { type: shareIntent.type, text: shareIntent.text?.slice(0, 200), files: shareIntent.files?.map((f) => f.mimeType) });
-      nav.push({ name: 'capture', share: shareIntent });
-    }
-  }, [hasShareIntent]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!hasShareIntent) return;
+    const si = shareIntent;
+    log('info', 'Получено через «Поделиться»', { type: si.type, text: si.text?.slice(0, 200), webUrl: si.webUrl, files: si.files?.map((f) => f.mimeType) });
+    nav.replaceTop({ name: 'capture', share: { ...si } });
+    resetShareIntent();
+  }, [hasShareIntent, shareIntent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (error) log('error', 'Ошибка приёма «Поделиться»', error);
@@ -87,10 +93,10 @@ function Shell() {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <HomeScreen />
       {nav.stack.map((o, i) => (
-        <View key={i} style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, o !== top && { display: 'none' }]}>
+        <View key={o.k ?? i} style={[StyleSheet.absoluteFill, { backgroundColor: o.name === 'ask' ? 'transparent' : c.bg }, o !== top && { display: 'none' }]}>
           <ErrorBoundary>
             {o.name === 'card' && <CardScreen id={o.id} />}
-            {o.name === 'capture' && <CaptureScreen share={o.share} voice={o.voice} onDone={o.share ? resetShareIntent : undefined} />}
+            {o.name === 'capture' && <CaptureScreen share={o.share} voice={o.voice} />}
             {o.name === 'space' && o.space === 'want' && <WantScreen />}
             {o.name === 'space' && o.space === 'calendar' && <CalendarScreen />}
             {o.name === 'space' && o.space === 'map' && <MapScreen />}
@@ -98,6 +104,8 @@ function Shell() {
             {o.name === 'pickLocation' && <LocationPickerScreen cardId={o.cardId} />}
             {o.name === 'settings' && <SettingsScreen />}
             {o.name === 'journal' && <JournalScreen />}
+            {o.name === 'photo' && <PhotoScreen cardId={o.cardId} />}
+            {o.name === 'ask' && <AskScreen />}
           </ErrorBoundary>
         </View>
       ))}
@@ -114,11 +122,18 @@ export default function App() {
     } catch (e) {
       console.warn('DB init failed', e);
     }
-    initNotifications().catch((e) => log('error', 'Уведомления не настроились', e));
+    initNotifications()
+      .then(initReadyChannel)
+      .catch((e) => log('error', 'Уведомления не настроились', e));
     void processQueue();
     const unwatch = watchNetwork();
     // Геолокация: разрешение спрашиваем один раз при первом запуске
-    setTimeout(() => void currentCoords(), 1500);
+    // Разрешения спрашиваем по очереди: сначала уведомления, потом геолокация
+    setTimeout(() => {
+      void ensurePermission()
+        .catch(() => false)
+        .then(() => currentCoords());
+    }, 1200);
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') void processQueue();
     });
