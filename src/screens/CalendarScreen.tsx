@@ -20,6 +20,8 @@ export function CalendarScreen() {
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
   const [selected, setSelected] = useState(today);
+  const [gridW, setGridW] = useState(0);
+  const cellW = gridW ? Math.floor(gridW / 7) : 0;
 
   const dated = useMemo(() => applyView(cards, VIEWS.calendar), [cards]);
   const byDay = useMemo(() => {
@@ -48,7 +50,7 @@ export function CalendarScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Календарь" />
+      <Header title="Календарь" left={<IconButton label="←" onPress={nav.pop} />} />
       <View style={[styles.monthBar]}>
         <IconButton label="‹" onPress={() => shift(-1)} size={28} />
         <Pressable
@@ -64,19 +66,19 @@ export function CalendarScreen() {
         </Pressable>
         <IconButton label="›" onPress={() => shift(1)} size={28} />
       </View>
-      <View style={styles.grid}>
-        {WEEKDAY_HEADERS.map((w) => (
-          <Text key={w} style={[styles.wd, { color: c.textDim }]}>
+      <View style={styles.grid} onLayout={(e) => setGridW(e.nativeEvent.layout.width - 16)}>
+        {cellW > 0 && WEEKDAY_HEADERS.map((w) => (
+          <Text key={w} style={[styles.wd, { color: c.textDim, width: cellW }]}>
             {w}
           </Text>
         ))}
-        {cells.map((d, i) => {
-          if (!d) return <View key={`e${i}`} style={styles.cell} />;
+        {cellW > 0 && cells.map((d, i) => {
+          if (!d) return <View key={`e${i}`} style={[styles.cell, { width: cellW }]} />;
           const items = byDay.get(d) ?? [];
           const isSel = d === selected;
           const isToday = d === today;
           return (
-            <Pressable key={d} style={styles.cell} onPress={() => setSelected(d)}>
+            <Pressable key={d} style={[styles.cell, { width: cellW }]} onPress={() => setSelected(d)}>
               <View style={[styles.dayCircle, isSel && { backgroundColor: c.accent }, !isSel && isToday && { borderWidth: 1, borderColor: c.accent }]}>
                 <Text style={{ color: isSel ? c.accentText : c.text, fontWeight: isToday ? '700' : '400' }}>{+d.slice(8)}</Text>
               </View>
@@ -114,9 +116,9 @@ export function CalendarScreen() {
 
 const styles = StyleSheet.create({
   monthBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8 },
-  wd: { width: `${100 / 7}%`, textAlign: 'center', fontSize: 12, marginBottom: 4 },
-  cell: { width: `${100 / 7}%`, alignItems: 'center', height: 46 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, minHeight: 20 },
+  wd: { textAlign: 'center', fontSize: 12, marginBottom: 4 },
+  cell: { alignItems: 'center', height: 46 },
   dayCircle: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   dots: { flexDirection: 'row', gap: 2, height: 6, marginTop: 1 },
   dot: { width: 5, height: 5, borderRadius: 3 },

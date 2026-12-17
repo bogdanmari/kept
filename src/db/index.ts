@@ -94,6 +94,27 @@ const MIGRATIONS: string[] = [
     card_id UNINDEXED, content, tokenize = 'unicode61 remove_diacritics 2'
   );
   `,
+  `
+  CREATE TABLE IF NOT EXISTS card_types (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    plural TEXT NOT NULL,
+    icon TEXT NOT NULL,
+    color TEXT NOT NULL,
+    parent TEXT NOT NULL DEFAULT 'card',
+    fields TEXT NOT NULL DEFAULT '[]',
+    has_place INTEGER NOT NULL DEFAULT 0,
+    builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  ALTER TABLE cards ADD COLUMN slot INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE ai_results ADD COLUMN original_id TEXT;
+  UPDATE ai_results SET original_id = (SELECT original_id FROM cards WHERE cards.id = ai_results.card_id);
+  CREATE INDEX IF NOT EXISTS ai_results_orig ON ai_results(original_id, created_at);
+  CREATE INDEX IF NOT EXISTS cards_orig ON cards(original_id, slot);
+  ALTER TABLE originals ADD COLUMN lat REAL;
+  ALTER TABLE originals ADD COLUMN lon REAL;
+  `,
 ];
 
 export function db(): SQLite.SQLiteDatabase {
@@ -103,9 +124,8 @@ export function db(): SQLite.SQLiteDatabase {
   const row = d.getFirstSync<{ user_version: number }>('PRAGMA user_version');
   let v = row?.user_version ?? 0;
   while (v < MIGRATIONS.length) {
-    d.execSync(MIGRATIONS[v]);
+    d.execSync(`BEGIN; ${MIGRATIONS[v]}; PRAGMA user_version = ${v + 1}; COMMIT;`);
     v++;
-    d.execSync(`PRAGMA user_version = ${v}`);
   }
   _db = d;
   return d;

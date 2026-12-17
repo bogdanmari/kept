@@ -1,12 +1,13 @@
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useState } from 'react';
-import { Alert, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { addCorrection, aiHistory, archiveCard, correctedFields, deleteCard, getCard, setEnrichment, assembleCard, type Card } from '../cards';
+import { addCorrection, aiHistory, archiveCard, correctedFields, getCard, relatedCards, setEnrichment, assembleCard, type Card } from '../cards';
 import { notifyChange } from '../db';
 import { errorMessage, log } from '../db/log';
-import { Thumb } from '../components/CardRow';
+import { CardRow, confirmDelete, Thumb } from '../components/CardRow';
+import { TagEditor } from '../components/TagEditor';
 import { MiniMap } from '../components/MiniMap';
 import { Button, Chip, Header, IconButton, SectionTitle } from '../components/ui';
 import { useLive } from '../hooks';
@@ -15,9 +16,10 @@ import { useNav } from '../nav';
 import { getOriginal } from '../originals';
 import { enrich, retryCard } from '../pipeline';
 import { addReminder, cancelAllFor, remindersFor, removeReminder, syncAutoReminders } from '../reminders';
-import { CARD_TYPES, TYPE_META, typeMeta, useColors, type CardType } from '../theme';
+import { typeMeta, useColors } from '../theme';
+import { addTypeField, allTypes, removeTypeField, renameTypeField, type TypeField } from '../types';
 import { useToast } from '../toast';
-import { openRoute } from './MapScreen';
+import { openRoute } from '../lib/route';
 
 function pickDateTime(initial: Date, withTime: boolean, onPick: (d: Date, withTime: boolean) => void) {
   if (Platform.OS !== 'android') return;
@@ -125,7 +127,81 @@ function AudioOriginal({ uri, label }: { uri: string; label: string }) {
   );
 }
 
-export function CardScreen({ id }: { id: string }) {
+function TypeFieldsEditor({ typeId, onDone }: { typeId: string; onDone: () => void }) {
+  const c = useColors();
+  const t = allTypes().find((x) => x.id === typeId);
+  const [newLabel, setNewLabel] = useState('');
+  if (!t) return null;
+  return (
+    <View style={[styles.banner, { backgroundColor: c.surfaceAlt }]}>
+      <Text style={{ color: c.text, fontWeight: '600' }}>Поля типа «{t.label}»</Text>
+      <Text style={{ color: c.textDim, fontSize: 12, marginBottom: 8 }}>Изменения применятся ко всем карточкам этого типа. Значения у каждой карточки свои.</Text>
+      {t.fields.map((f) => (
+        <View key={f.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+          <TextInput
+            defaultValue={f.label}
+            onEndEditing={(e) => {
+              const v = e.nativeEvent.text.trim();
+              if (v && v !== f.label) renameTypeField(t.id, f.key, v);
+            }}
+            style={[styles.input, { flex: 1, color: c.text, borderColor: c.border, backgroundColor: c.surface, minHeight: 40, paddingVertical: 6 }]}
+          />
+          <IconButton label="✕" size={16} onPress={() => removeTypeField(t.id, f.key)} />
+        </View>
+      ))}
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        <TextInput
+          value={newLabel}
+          onChangeText={setNewLabel}
+          placeholder="Новое поле, например «Цена»"
+          placeholderTextColor={c.textDim}
+          style={[styles.input, { flex: 1, color: c.text, borderColor: c.border, backgroundColor: c.surface, minHeight: 40, paddingVertical: 6 }]}
+        />
+        <Button
+          title="+"
+          kind="secondary"
+          onPress={() => {
+            if (newLabel.trim()) addTypeField(t.id, newLabel.trim());
+            setNewLabel('');
+          }}
+        />
+      </View>
+      <Button title="Готово" kind="ghost" onPress={onDone} style={{ marginTop: 4 }} />
+    </View>
+  );
+}
+
+function TypeFieldInput({ f, card, corrected }: { f: TypeField; card: Card; corrected: Set<string> }) {
+  const c = useColors();
+  const v = card.props[f.key];
+  if (f.kind === 'enum' && f.options) {
+    return (
+      <View style={styles.field}>
+        <Text style={[styles.label, { color: c.textDim }]}>{f.label}</Text>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {f.options.map((o) => (
+            <Chip key={o.value} label={o.label} active={v === o.value} onPress={() => addCorrection(card.id, `props.${f.key}`, v === o.value ? null : o.value)} />
+          ))}
+          {corrected.has(`props.${f.key}`) ? <View style={[styles.dot, { backgroundColor: c.dot, alignSelf: 'center' }]} /> : null}
+        </View>
+      </View>
+    );
+  }
+  return (
+    <Field
+      key={`${f.key}${String(v)}`}
+      label={f.label}
+      value={v as string | number | null | undefined}
+      field={`props.${f.key}`}
+      card={card}
+      corrected={corrected}
+      multiline={f.kind === 'longtext'}
+      keyboard={f.kind === 'number' ? 'numeric' : undefined}
+    />
+  );
+}
+
+export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: boolean; onClose?: () => void }) {
   const c = useColors();
   const nav = useNav();
   const toast = useToast();
@@ -133,25 +209,26 @@ export function CardScreen({ id }: { id: string }) {
   const card = useLive(() => getCard(id), [id]);
   const corrected = useLive(() => correctedFields(id), [id]) ?? new Set<string>();
   const reminders = useLive(() => remindersFor(id), [id]) ?? [];
+  const related = useLive(() => (card ? relatedCards(card) : []), [id, card?.updated_at]) ?? [];
   const [showTech, setShowTech] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [editType, setEditType] = useState(false);
+  const [showPlace, setShowPlace] = useState(false);
+  const close = onClose ?? nav.pop;
 
   if (!card) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bg }}>
-        <Header title="Карточка" left={<IconButton label="←" onPress={nav.pop} />} />
+        {embedded ? null : <Header title="Карточка" left={<IconButton label="←" onPress={close} />} />}
         <Text style={{ color: c.textDim, padding: 20 }}>Карточка не найдена.</Text>
       </View>
     );
   }
   const o = getOriginal(card.original_id);
   const m = typeMeta(card.type);
-  const k = card.type ?? 'note';
-
-  const setType = (t: CardType) => {
-    if (t === card.type) return;
-    addCorrection(card.id, 'type', t);
-  };
+  const types = allTypes();
+  const hasPlaceData = card.lat !== null || !!card.place_name || !!card.address || !!card.props.city;
+  const placeOpen = m.hasPlace || hasPlaceData || showPlace;
 
   const setDate = () => {
     const cur = parseLocal(card.date_start) ?? new Date();
@@ -180,30 +257,33 @@ export function CardScreen({ id }: { id: string }) {
     }
   };
 
+  const toggleArchive = () => {
+    archiveCard(card.id, !card.archived_at);
+    if (!card.archived_at) {
+      void cancelAllFor(card.id);
+      toast({ text: 'В архиве', action: { label: 'Вернуть', run: () => archiveCard(card.id, false) } });
+      close();
+    } else {
+      void syncAutoReminders(card.id);
+      toast({ text: 'Вернул из архива' });
+    }
+  };
+
   const img = typeof card.props.image === 'string' ? card.props.image : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header
-        title={m.label}
-        left={<IconButton label="←" onPress={nav.pop} />}
-        right={
-          <IconButton
-            label={card.archived_at ? '↩︎' : '🗄'}
-            onPress={() => {
-              archiveCard(card.id, !card.archived_at);
-              if (!card.archived_at) {
-                void cancelAllFor(card.id);
-                toast({ text: 'В архиве', action: { label: 'Вернуть', run: () => archiveCard(card.id, false) } });
-                nav.pop();
-              } else {
-                void syncAutoReminders(card.id);
-                toast({ text: 'Вернул из архива' });
-              }
-            }}
-          />
-        }
-      />
+    <View style={{ flex: 1, backgroundColor: embedded ? c.surface : c.bg }}>
+      {embedded ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 }}>
+          <Text style={{ flex: 1, color: c.textDim, fontWeight: '600' }}>
+            {m.icon} {m.label}
+          </Text>
+          <IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />
+          <IconButton label="✕" onPress={close} />
+        </View>
+      ) : (
+        <Header title={`${m.icon} ${m.label}`} left={<IconButton label="←" onPress={close} />} right={<IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />} />
+      )}
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
         {img ? <Image source={{ uri: img }} style={styles.hero} resizeMode="cover" /> : null}
         <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
@@ -215,12 +295,13 @@ export function CardScreen({ id }: { id: string }) {
           {card.state === 'pending' ? (
             <View style={[styles.banner, { backgroundColor: c.surfaceAlt }]}>
               <Text style={{ color: c.text }}>⏳ ИИ разбирает запись…{card.error ? `\nПоследняя ошибка: ${card.error}` : ''}</Text>
+              {card.error ? <Button title="↻ Повторить сейчас" kind="secondary" style={{ marginTop: 8 }} onPress={() => retryCard(card.id)} /> : null}
             </View>
           ) : null}
           {card.state === 'error' ? (
             <View style={[styles.banner, { backgroundColor: c.surfaceAlt }]}>
               <Text style={{ color: c.danger, marginBottom: 8 }}>⚠️ {card.error}</Text>
-              <Button title="Повторить" onPress={() => retryCard(card.id)} />
+              <Button title="↻ Повторить" onPress={() => retryCard(card.id)} />
             </View>
           ) : null}
           {typeof card.props.clarify === 'string' && card.state === 'ready' ? (
@@ -232,8 +313,8 @@ export function CardScreen({ id }: { id: string }) {
 
           <SectionTitle>Тип</SectionTitle>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {CARD_TYPES.map((t) => (
-              <Chip key={t} label={`${TYPE_META[t].icon} ${TYPE_META[t].label}`} color={TYPE_META[t].color} active={card.type === t} onPress={() => setType(t)} />
+            {types.map((t) => (
+              <Chip key={t.id} label={`${t.icon} ${t.label}`} color={t.color} active={card.type === t.id} onPress={() => t.id !== card.type && addCorrection(card.id, 'type', t.id)} />
             ))}
             {corrected.has('type') ? <View style={[styles.dot, { backgroundColor: c.dot, alignSelf: 'center' }]} /> : null}
           </View>
@@ -265,45 +346,39 @@ export function CardScreen({ id }: { id: string }) {
 
           <Field key={`w${card.with_whom}`} label="С кем" value={card.with_whom} field="with_whom" card={card} corrected={corrected} />
 
-          {k === 'place' || k === 'event' ? (
+          {placeOpen ? (
             <>
-              <Field key={`pn${card.place_name}`} label={k === 'event' ? 'Площадка' : 'Место'} value={card.place_name} field="place_name" card={card} corrected={corrected} />
+              <SectionTitle>Место</SectionTitle>
+              <Field key={`pn${card.place_name}`} label="Название места" value={card.place_name} field="place_name" card={card} corrected={corrected} />
               <Field key={`ad${card.address}`} label="Адрес" value={card.address} field="address" card={card} corrected={corrected} />
               <Field key={`ci${card.props.city}`} label="Город" value={card.props.city as string} field="props.city" card={card} corrected={corrected} />
-              {k === 'place' ? <Field key={`ca${card.props.category}`} label="Категория" value={card.props.category as string} field="props.category" card={card} corrected={corrected} /> : null}
-              {k === 'event' ? <Field key={`pr${card.props.price}`} label="Цена" value={card.props.price as string} field="props.price" card={card} corrected={corrected} /> : null}
+              <Button title="📍 Указать на карте" kind="secondary" style={{ marginTop: 10 }} onPress={() => nav.push({ name: 'pickLocation', cardId: card.id })} />
               {card.lat !== null && card.lon !== null ? (
-                <View style={{ marginTop: 12 }}>
+                <View style={{ marginTop: 10 }}>
                   <MiniMap lat={card.lat} lon={card.lon} color={m.color} />
-                  <Button title="🧭 Маршрут в Google Maps" kind="secondary" style={{ marginTop: 8 }} onPress={() => openRoute(card.lat!, card.lon!)} />
+                  <Button title="🧭 Маршрут в Google Maps" kind="ghost" style={{ marginTop: 4 }} onPress={() => openRoute(card.lat!, card.lon!)} />
                 </View>
               ) : (
-                <Text style={{ color: c.textDim, marginTop: 8 }}>Координаты не найдены. Уточни адрес и нажми «Найти заново».</Text>
+                <Text style={{ color: c.textDim, marginTop: 8 }}>Точка на карте не найдена. Укажи её вручную или уточни адрес.</Text>
               )}
             </>
-          ) : null}
-          {k === 'film' ? (
-            <>
-              <Field key={`y${card.props.year}`} label="Год" value={card.props.year as number} field="props.year" card={card} corrected={corrected} keyboard="numeric" />
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                <Chip label="Фильм" active={card.props.film_kind !== 'series'} onPress={() => addCorrection(card.id, 'props.film_kind', 'film')} />
-                <Chip label="Сериал" active={card.props.film_kind === 'series'} onPress={() => addCorrection(card.id, 'props.film_kind', 'series')} />
-              </View>
-            </>
-          ) : null}
-          {k === 'book' ? (
-            <>
-              <Field key={`au${card.props.author}`} label="Автор" value={card.props.author as string} field="props.author" card={card} corrected={corrected} />
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                <Chip label="Книга" active={card.props.book_kind !== 'article'} onPress={() => addCorrection(card.id, 'props.book_kind', 'book')} />
-                <Chip label="Статья" active={card.props.book_kind === 'article'} onPress={() => addCorrection(card.id, 'props.book_kind', 'article')} />
-              </View>
-            </>
-          ) : null}
-          {k === 'note' ? (
-            <Field key={`nt${card.props.note_text}`} label="Текст" value={card.props.note_text as string} field="props.note_text" card={card} corrected={corrected} multiline />
-          ) : null}
-          <Field key={`tg${card.tags.join(',')}`} label="Теги" value={card.tags.join(', ')} field="tags" card={card} corrected={corrected} placeholder="через запятую" />
+          ) : (
+            <Button title="+ Добавить место" kind="ghost" style={{ marginTop: 8 }} onPress={() => setShowPlace(true)} />
+          )}
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 18 }}>
+            <Text style={[styles.sectionInline, { color: c.textDim, flex: 1 }]}>Поля типа «{m.label}»</Text>
+            <Pressable onPress={() => setEditType(!editType)} hitSlop={8}>
+              <Text style={{ color: c.accent }}>{editType ? 'Закрыть' : '✎ Изменить поля'}</Text>
+            </Pressable>
+          </View>
+          {editType ? <TypeFieldsEditor typeId={m.id} onDone={() => setEditType(false)} /> : null}
+          {m.fields.map((f) => (
+            <TypeFieldInput key={f.key} f={f} card={card} corrected={corrected} />
+          ))}
+          {!m.fields.length && !editType ? <Text style={{ color: c.textDim, marginTop: 6 }}>Своих полей нет.</Text> : null}
+
+          <TagEditor tags={card.tags} corrected={corrected.has('tags')} onChange={(t) => addCorrection(card.id, 'tags', t)} />
 
           {typeof card.props.about === 'string' ? (
             <>
@@ -316,7 +391,7 @@ export function CardScreen({ id }: { id: string }) {
               ) : null}
             </>
           ) : null}
-          {k === 'film' || k === 'book' || k === 'place' || k === 'event' ? (
+          {card.type === 'film' || card.type === 'book' || placeOpen ? (
             <Button title={busy ? 'Ищу…' : 'Не тот объект? Найти заново'} kind="ghost" loading={busy} onPress={findAgain} style={{ marginTop: 6 }} />
           ) : null}
 
@@ -339,6 +414,20 @@ export function CardScreen({ id }: { id: string }) {
               });
             }}
           />
+
+          {related.length ? (
+            <>
+              <SectionTitle>Связанное</SectionTitle>
+              {related.map((r) => (
+                <View key={r.card.id}>
+                  <Text style={{ color: c.textDim, fontSize: 12, marginLeft: 4 }}>{r.reason}</Text>
+                  <View style={{ marginHorizontal: -12 }}>
+                    <CardRow card={r.card} swipe={false} onPress={() => nav.push({ name: 'card', id: r.card.id })} />
+                  </View>
+                </View>
+              ))}
+            </>
+          ) : null}
 
           <SectionTitle>Оригинал</SectionTitle>
           {o ? (
@@ -368,35 +457,17 @@ export function CardScreen({ id }: { id: string }) {
           )}
 
           <View style={{ gap: 8, marginTop: 20 }}>
-            <Button title="Разобрать заново (ИИ)" kind="secondary" onPress={() => retryCard(card.id)} />
+            <Button title="↻ Переобработать (ИИ)" kind="secondary" onPress={() => retryCard(card.id)} />
             <Button title={showTech ? 'Скрыть ответ ИИ' : 'Показать ответ ИИ'} kind="ghost" onPress={() => setShowTech(!showTech)} />
             {showTech ? (
               <Text selectable style={{ color: c.textDim, fontFamily: 'monospace', fontSize: 11 }}>
-                {aiHistory(card.id)
+                {aiHistory(card.original_id)
                   .slice(0, 3)
                   .map((h) => `${formatDateTime(h.created_at)} · ${h.model} · ${h.skill_id} v${h.skill_version}\n${JSON.stringify(JSON.parse(h.raw_json), null, 1)}`)
                   .join('\n\n') || 'Ответов ИИ пока нет'}
               </Text>
             ) : null}
-            <Button
-              title="Удалить карточку"
-              kind="danger"
-              onPress={() =>
-                Alert.alert('Удалить карточку?', 'Оригинал останется в папке приложения, но карточка пропадёт.', [
-                  { text: 'Отмена', style: 'cancel' },
-                  {
-                    text: 'Удалить',
-                    style: 'destructive',
-                    onPress: () => {
-                      void cancelAllFor(card.id).then(() => {
-                        deleteCard(card.id);
-                        nav.pop();
-                      });
-                    },
-                  },
-                ])
-              }
-            />
+            <Button title="Удалить карточку" kind="danger" onPress={() => confirmDelete(card, close)} />
           </View>
         </View>
       </ScrollView>
@@ -410,6 +481,7 @@ const styles = StyleSheet.create({
   banner: { padding: 12, borderRadius: 12, marginTop: 12 },
   field: { marginTop: 12 },
   label: { fontSize: 13, marginBottom: 4 },
+  sectionInline: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.6 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, minHeight: 46 },
   audio: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12 },

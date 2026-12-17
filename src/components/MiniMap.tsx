@@ -17,7 +17,16 @@ export function Pin({ color, selected }: { color: string; selected?: boolean }) 
         borderColor: '#fff',
         elevation: 3,
       }}
+      pointerEvents="none"
     />
+  );
+}
+
+export function UserDot() {
+  return (
+    <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#2F80ED33', alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: '#2F80ED', borderWidth: 2, borderColor: '#fff' }} />
+    </View>
   );
 }
 

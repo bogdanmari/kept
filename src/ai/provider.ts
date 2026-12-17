@@ -4,7 +4,9 @@ export type AiPart =
   | { kind: 'text'; text: string }
   | { kind: 'media'; mime: string; base64: string; label: string };
 
-export type AiInput = { parts: AiPart[]; context: string };
+import type { CardTypeDef } from '../types';
+
+export type AiInput = { parts: AiPart[]; context: string; types: CardTypeDef[] };
 
 export type AiResult = { json: Record<string, unknown>; model: string; raw: string };
 

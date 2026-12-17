@@ -82,10 +82,53 @@ export async function fetchPage(url: string): Promise<PageInfo> {
 }
 
 let lastNominatim = 0;
-export async function geocode(q: string): Promise<{ lat: number; lon: number; display: string; osmId: string } | null> {
+async function nominatimWait() {
   const wait = lastNominatim + 1100 - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastNominatim = Date.now();
+}
+
+export type GeoHit = { lat: number; lon: number; display: string; osmId: string };
+
+/** Поиск адреса/места. near — ищем в первую очередь рядом с человеком. */
+export async function geocodeMany(q: string, near?: { lat: number; lon: number } | null, limit = 5): Promise<GeoHit[]> {
+  await nominatimWait();
+  const vb = near ? `&viewbox=${near.lon - 0.4},${near.lat + 0.3},${near.lon + 0.4},${near.lat - 0.3}` : '';
+  const res = await fetchWithTimeout(
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=${limit}&accept-language=ru${vb}&q=${encodeURIComponent(q)}`,
+    { headers: { 'User-Agent': APP_UA } },
+  );
+  if (!res.ok) throw new Error(`Nominatim ${res.status}`);
+  const arr = (await res.json()) as any[];
+  return (arr ?? []).map((r) => ({ lat: +r.lat, lon: +r.lon, display: r.display_name, osmId: `${r.osm_type}:${r.osm_id}` }));
+}
+
+export async function reverseGeocode(lat: number, lon: number): Promise<{ address: string; city: string | null; name: string | null } | null> {
+  await nominatimWait();
+  const res = await fetchWithTimeout(
+    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=ru&lat=${lat}&lon=${lon}`,
+    { headers: { 'User-Agent': APP_UA } },
+  );
+  if (!res.ok) return null;
+  const j = await res.json();
+  const a = j?.address ?? {};
+  const street = [a.road, a.house_number].filter(Boolean).join(' ');
+  return {
+    address: street || (j?.display_name ?? '').split(',').slice(0, 2).join(','),
+    city: a.city ?? a.town ?? a.village ?? null,
+    name: j?.name || null,
+  };
+}
+
+export async function geocode(q: string, near?: { lat: number; lon: number } | null): Promise<GeoHit | null> {
+  if (near) {
+    const hits = await geocodeMany(q, near, 5);
+    if (!hits.length) return null;
+    // ближайший к человеку
+    const d = (h: GeoHit) => (h.lat - near.lat) ** 2 + (h.lon - near.lon) ** 2;
+    return hits.sort((a, b) => d(a) - d(b))[0];
+  }
+  await nominatimWait();
   const res = await fetchWithTimeout(
     `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ru&q=${encodeURIComponent(q)}`,
     { headers: { 'User-Agent': APP_UA } },

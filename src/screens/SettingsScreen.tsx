@@ -1,8 +1,10 @@
 import Constants from 'expo-constants';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { exportBackup, importBackup } from '../backup';
 import { Button, Chip, Header, IconButton, SectionTitle } from '../components/ui';
 import { db } from '../db';
+import { errorMessage, log } from '../db/log';
 import { useLive } from '../hooks';
 import { useNav } from '../nav';
 import { pendingCount, rebuildAll, processQueue } from '../pipeline';
@@ -16,6 +18,7 @@ export function SettingsScreen() {
   const toast = useToast();
   const [key, setKey] = useState('');
   const [model, setModel] = useState(DEFAULT_MODEL);
+  const [busy, setBusy] = useState<'export' | 'import' | null>(null);
   const stats = useLive(() => ({
     total: db().getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM cards')?.n ?? 0,
     archived: db().getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM cards WHERE archived_at IS NOT NULL')?.n ?? 0,
@@ -80,6 +83,46 @@ export function SettingsScreen() {
               { text: 'Пересобрать', onPress: () => toast({ text: `В очереди: ${rebuildAll()}` }) },
             ])
           }
+        />
+
+        <SectionTitle>Копия данных</SectionTitle>
+        <Text style={{ color: c.textDim, marginBottom: 8 }}>
+          Обычное обновление приложения данные не стирает. Копия нужна на всякий случай: все карточки, правки и оригиналы в одном zip-файле. Его можно сохранить в «Файлы», на Google Диск или отправить себе.
+        </Text>
+        <Button
+          title="⬆️ Сохранить копию"
+          kind="secondary"
+          loading={busy === 'export'}
+          onPress={async () => {
+            setBusy('export');
+            try {
+              const r = await exportBackup();
+              toast({ text: `Копия готова: ${r.cards} карточек, ${r.files} файлов` });
+            } catch (e) {
+              log('error', 'Экспорт не удался', e);
+              toast({ text: `Не получилось: ${errorMessage(e)}` });
+            } finally {
+              setBusy(null);
+            }
+          }}
+        />
+        <Button
+          title="⬇️ Загрузить копию"
+          kind="secondary"
+          style={{ marginTop: 10 }}
+          loading={busy === 'import'}
+          onPress={async () => {
+            setBusy('import');
+            try {
+              const r = await importBackup();
+              if (r) toast({ text: `Загружено: ${r.cards} новых карточек` });
+            } catch (e) {
+              log('error', 'Импорт не удался', e);
+              toast({ text: `Не получилось: ${errorMessage(e)}` });
+            } finally {
+              setBusy(null);
+            }
+          }}
         />
 
         <SectionTitle>Если что-то сломалось</SectionTitle>

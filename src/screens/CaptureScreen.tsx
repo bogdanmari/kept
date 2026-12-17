@@ -1,4 +1,5 @@
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import * as ImagePicker from 'expo-image-picker';
 import type { ShareIntent } from 'expo-share-intent';
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -7,6 +8,7 @@ import { errorMessage, log } from '../db/log';
 import { Button, Header, IconButton } from '../components/ui';
 import { useNav } from '../nav';
 import { extractUrl, guessMime, saveCapture, type SharedFile } from '../originals';
+import { currentCoords, lastCoords } from '../location';
 import { processQueue } from '../pipeline';
 import { useColors } from '../theme';
 import { useToast } from '../toast';
@@ -20,6 +22,7 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
   const [note, setNote] = useState('');
   const [text, setText] = useState('');
   const [recUri, setRecUri] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<SharedFile[]>([]);
   const [saving, setSaving] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const rec = useAudioRecorderState(recorder, 250);
@@ -56,6 +59,37 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
     }
   };
 
+  const addPicked = (res: ImagePicker.ImagePickerResult) => {
+    if (res.canceled) return;
+    const picked = res.assets.map((a) => ({ path: a.uri, mimeType: a.mimeType ?? guessMime(a.uri, 'image/jpeg'), fileName: a.fileName ?? null }));
+    setPhotos((p) => [...p, ...picked]);
+  };
+  const pickGallery = async () => {
+    try {
+      addPicked(await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, quality: 0.9 }));
+    } catch (e) {
+      log('error', 'Галерея не открылась', e);
+      toast({ text: `Галерея: ${errorMessage(e)}` });
+    }
+  };
+  const takePhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        toast({ text: 'Нужно разрешение на камеру' });
+        return;
+      }
+      addPicked(await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 }));
+    } catch (e) {
+      log('error', 'Камера не открылась', e);
+      toast({ text: `Камера: ${errorMessage(e)}` });
+    }
+  };
+
+  useEffect(() => {
+    void currentCoords({ ask: false });
+  }, []);
+
   useEffect(() => {
     if (voice && !startedVoice.current) {
       startedVoice.current = true;
@@ -77,8 +111,10 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
         await recorder.stop();
         uri = recorder.uri;
       }
+      const coords = lastCoords() ?? (await Promise.race([currentCoords({ ask: false }), new Promise<null>((r) => setTimeout(() => r(null), 1500))]));
       if (fromShare) {
         saveCapture({
+          coords,
           text: sharedText,
           url,
           files,
@@ -88,15 +124,21 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
         });
       } else {
         const t = text.trim();
-        if (!t && !uri) {
-          toast({ text: 'Напиши что-нибудь или запиши голос' });
+        if (!t && !uri && !photos.length) {
+          toast({ text: 'Напиши что-нибудь, добавь фото или запиши голос' });
           setSaving(false);
           return;
         }
-        saveCapture({
-          text: t || null,
-          files: uri ? [{ path: uri, mimeType: guessMime(uri, 'audio/mp4'), fileName: 'voice.m4a' }] : [],
-        });
+        if (photos.length) {
+          // Фото — главный оригинал, текст и голос становятся подписью к нему
+          saveCapture({ coords, files: photos, note: t || null, noteAudioUri: uri });
+        } else {
+          saveCapture({
+            coords,
+            text: t || null,
+            files: uri ? [{ path: uri, mimeType: guessMime(uri, 'audio/mp4'), fileName: 'voice.m4a' }] : [],
+          });
+        }
       }
       void processQueue();
       onDone?.();
@@ -159,6 +201,28 @@ export function CaptureScreen({ share, voice, onDone }: { share?: ShareIntent | 
             style={[styles.big, { color: c.text, backgroundColor: c.surface, borderColor: c.border }]}
           />
         )}
+        {!fromShare ? (
+          <>
+            {photos.length ? (
+              <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+                {photos.map((p, i) => (
+                  <Pressable key={p.path + i} onPress={() => setPhotos((all) => all.filter((_, j) => j !== i))}>
+                    <Image source={{ uri: p.path }} style={styles.thumb} />
+                    <Text style={[styles.remove, { backgroundColor: c.bg, color: c.text }]}>✕</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable onPress={pickGallery} style={[styles.src, { backgroundColor: c.surfaceAlt }]}>
+                <Text style={{ color: c.text, fontSize: 16 }}>🖼 Галерея</Text>
+              </Pressable>
+              <Pressable onPress={takePhoto} style={[styles.src, { backgroundColor: c.surfaceAlt }]}>
+                <Text style={{ color: c.text, fontSize: 16 }}>📷 Камера</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : null}
         {fromShare ? (
           <TextInput
             value={note}
@@ -201,5 +265,8 @@ const styles = StyleSheet.create({
   img: { width: '100%', height: 200, borderRadius: 10 },
   input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
   big: { borderWidth: 1, borderRadius: 14, padding: 14, fontSize: 17, minHeight: 140, textAlignVertical: 'top' },
+  thumb: { width: 96, height: 96, borderRadius: 10 },
+  remove: { position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: 11, textAlign: 'center', overflow: 'hidden' },
+  src: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
   mic: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
 });

@@ -17,6 +17,8 @@ export type Original = {
   source_app: string | null;
   meta: string | null;
   captured_at: string;
+  lat: number | null;
+  lon: number | null;
 };
 
 export type SharedFile = { path: string; mimeType?: string | null; fileName?: string | null };
@@ -29,6 +31,7 @@ export type CaptureInput = {
   files?: SharedFile[];
   sourceApp?: string | null;
   meta?: Record<string, unknown> | null;
+  coords?: { lat: number; lon: number } | null;
 };
 
 const URL_RE = /https?:\/\/[^\s<>"']+/i;
@@ -147,17 +150,18 @@ export function saveCapture(input: CaptureInput): string[] {
       captured_at: now,
       file: filePath,
       note_audio: noteAudio,
+      location: input.coords ?? null,
     };
     try {
-      new File(p.dir, 'source.json').write(JSON.stringify(source, null, 2));
+      new File(p.dir, 'source.json').writeSync(JSON.stringify(source, null, 2));
     } catch (e) {
       log('warn', 'Не удалось записать source.json', e);
     }
     d.runSync(
-      `INSERT INTO originals(id, kind, file_path, mime, text, url, note, note_audio_path, source_app, meta, captured_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO originals(id, kind, file_path, mime, text, url, note, note_audio_path, source_app, meta, captured_at, lat, lon)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       p.id, p.kind, filePath, mime, source.text, source.url, note, noteAudio, source.source_app,
-      input.meta ? JSON.stringify(input.meta) : null, now,
+      input.meta ? JSON.stringify(input.meta) : null, now, input.coords?.lat ?? null, input.coords?.lon ?? null,
     );
     const cardId = ulid();
     const title = (source.text || source.url || note || (p.kind === 'photo' ? 'Фото' : p.kind === 'audio' ? 'Голосовое' : 'Запись')).slice(0, 120);

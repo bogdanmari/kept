@@ -2,21 +2,25 @@ import * as Notifications from 'expo-notifications';
 import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef } from 'react';
-import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { db } from './db';
 import { log } from './db/log';
 import { ErrorBoundary } from './ErrorBoundary';
-import { NavProvider, useNav, type Tab } from './nav';
-import { processQueue } from './pipeline';
+import { NavProvider, useNav } from './nav';
+import { processQueue, watchNetwork } from './pipeline';
+import { seedTypes } from './types';
+import { currentCoords } from './location';
 import { initNotifications } from './reminders';
+import { ArchiveScreen } from './screens/ArchiveScreen';
 import { CalendarScreen } from './screens/CalendarScreen';
 import { CaptureScreen } from './screens/CaptureScreen';
 import { CardScreen } from './screens/CardScreen';
+import { HomeScreen } from './screens/HomeScreen';
 import { JournalScreen } from './screens/JournalScreen';
+import { LocationPickerScreen } from './screens/LocationPickerScreen';
 import { MapScreen } from './screens/MapScreen';
-import { SearchScreen } from './screens/SearchScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { WantScreen } from './screens/WantScreen';
 import { useColors } from './theme';
@@ -32,40 +36,6 @@ if (g.ErrorUtils) {
     } catch {}
     prev(e, fatal);
   });
-}
-
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'want', label: 'Хочу', icon: '✨' },
-  { id: 'calendar', label: 'Календарь', icon: '📅' },
-  { id: 'map', label: 'Карта', icon: '🗺️' },
-  { id: 'search', label: 'Поиск', icon: '🔍' },
-];
-
-function TabBar() {
-  const c = useColors();
-  const nav = useNav();
-  const insets = useSafeAreaInsets();
-  const btn = (t: (typeof TABS)[number]) => (
-    <Pressable key={t.id} style={styles.tab} onPress={() => nav.setTab(t.id)}>
-      <Text style={{ fontSize: 20, opacity: nav.tab === t.id ? 1 : 0.55 }}>{t.icon}</Text>
-      <Text style={{ fontSize: 11, color: nav.tab === t.id ? c.accent : c.textDim, fontWeight: nav.tab === t.id ? '700' : '400' }}>{t.label}</Text>
-    </Pressable>
-  );
-  return (
-    <View style={[styles.tabbar, { backgroundColor: c.surface, borderColor: c.border, paddingBottom: insets.bottom + 6 }]}>
-      {btn(TABS[0])}
-      {btn(TABS[1])}
-      <Pressable
-        onPress={() => nav.push({ name: 'capture' })}
-        onLongPress={() => nav.push({ name: 'capture', voice: true })}
-        style={[styles.plus, { backgroundColor: c.accent }]}
-      >
-        <Text style={{ fontSize: 30, color: c.accentText, marginTop: -2 }}>+</Text>
-      </Pressable>
-      {btn(TABS[2])}
-      {btn(TABS[3])}
-    </View>
-  );
 }
 
 function Shell() {
@@ -92,10 +62,6 @@ function Shell() {
         nav.pop();
         return true;
       }
-      if (nav.tab !== 'want') {
-        nav.setTab('want');
-        return true;
-      }
       return false;
     });
     return () => sub.remove();
@@ -119,18 +85,17 @@ function Shell() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <View style={{ flex: 1 }}>
-        {nav.tab === 'want' && <WantScreen />}
-        {nav.tab === 'calendar' && <CalendarScreen />}
-        {nav.tab === 'map' && <MapScreen />}
-        {nav.tab === 'search' && <SearchScreen />}
-      </View>
-      <TabBar />
+      <HomeScreen />
       {nav.stack.map((o, i) => (
         <View key={i} style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, o !== top && { display: 'none' }]}>
           <ErrorBoundary>
             {o.name === 'card' && <CardScreen id={o.id} />}
             {o.name === 'capture' && <CaptureScreen share={o.share} voice={o.voice} onDone={o.share ? resetShareIntent : undefined} />}
+            {o.name === 'space' && o.space === 'want' && <WantScreen />}
+            {o.name === 'space' && o.space === 'calendar' && <CalendarScreen />}
+            {o.name === 'space' && o.space === 'map' && <MapScreen />}
+            {o.name === 'space' && o.space === 'archive' && <ArchiveScreen />}
+            {o.name === 'pickLocation' && <LocationPickerScreen cardId={o.cardId} />}
             {o.name === 'settings' && <SettingsScreen />}
             {o.name === 'journal' && <JournalScreen />}
           </ErrorBoundary>
@@ -144,18 +109,23 @@ export default function App() {
   useEffect(() => {
     try {
       db();
+      seedTypes();
       log('info', 'Приложение запущено');
     } catch (e) {
       console.warn('DB init failed', e);
     }
     initNotifications().catch((e) => log('error', 'Уведомления не настроились', e));
     void processQueue();
+    const unwatch = watchNetwork();
+    // Геолокация: разрешение спрашиваем один раз при первом запуске
+    setTimeout(() => void currentCoords(), 1500);
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') void processQueue();
     });
     const timer = setInterval(() => void processQueue(), 30_000);
     return () => {
       sub.remove();
+      unwatch();
       clearInterval(timer);
     };
   }, []);
@@ -178,8 +148,3 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
-  tabbar: { flexDirection: 'row', alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 6 },
-  tab: { flex: 1, alignItems: 'center', gap: 2 },
-  plus: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginTop: -24, elevation: 4 },
-});

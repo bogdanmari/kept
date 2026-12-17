@@ -24,6 +24,9 @@ module.exports = {
         'android.permission.RECORD_AUDIO',
         'android.permission.POST_NOTIFICATIONS',
         'android.permission.SCHEDULE_EXACT_ALARM',
+        'android.permission.ACCESS_COARSE_LOCATION',
+        'android.permission.ACCESS_FINE_LOCATION',
+        'android.permission.CAMERA',
       ],
     },
     plugins: [
@@ -43,6 +46,18 @@ module.exports = {
       ],
       ['expo-notifications', { color: '#2F6B4F' }],
       '@maplibre/maplibre-react-native',
+      [
+        'expo-location',
+        { locationWhenInUsePermission: 'Kept ищет места рядом с тобой и показывает тебя на карте.' },
+      ],
+      [
+        'expo-image-picker',
+        {
+          photosPermission: 'Kept сохраняет фото и скриншоты, которые ты выбираешь.',
+          cameraPermission: 'Kept фотографирует то, что ты хочешь запомнить.',
+        },
+      ],
+      './plugins/withProcessText',
       [
         'expo-build-properties',
         { android: { usesCleartextTraffic: false } },

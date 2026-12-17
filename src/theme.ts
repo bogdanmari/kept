@@ -1,19 +1,11 @@
 import { useColorScheme } from 'react-native';
 
-export type CardType = 'place' | 'film' | 'book' | 'event' | 'note';
+import { getType } from './types';
 
-export const CARD_TYPES: CardType[] = ['place', 'film', 'book', 'event', 'note'];
-
-export const TYPE_META: Record<CardType, { label: string; plural: string; icon: string; color: string }> = {
-  place: { label: 'Место', plural: 'Места', icon: '📍', color: '#D9643A' },
-  film: { label: 'Фильм/сериал', plural: 'Фильмы и сериалы', icon: '🎬', color: '#6C4BD1' },
-  book: { label: 'Книга/статья', plural: 'Книги и статьи', icon: '📖', color: '#2F7FB8' },
-  event: { label: 'Событие', plural: 'События', icon: '🎟️', color: '#C23B6B' },
-  note: { label: 'Заметка', plural: 'Заметки', icon: '📝', color: '#5E7A5A' },
-};
+export type CardType = string;
 
 export function typeMeta(t: string | null | undefined) {
-  return TYPE_META[(t as CardType) in TYPE_META ? (t as CardType) : 'note'];
+  return getType(t);
 }
 
 const light = {

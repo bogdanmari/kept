@@ -1,18 +1,20 @@
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import type { Card } from '../cards';
+import { useRef } from 'react';
+import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import { archiveCard, deleteCard, type Card } from '../cards';
 import { formatDate } from '../lib/dates';
+import { retryCard } from '../pipeline';
+import { cancelAllFor, syncAutoReminders } from '../reminders';
 import { typeMeta, useColors } from '../theme';
+import { useToast } from '../toast';
 
 export function subtitleOf(card: Card): string {
   const parts: string[] = [];
   if (card.date_start) parts.push(formatDate(card.date_start));
-  if (card.type === 'film' && card.props.year) parts.push(String(card.props.year));
-  if (card.type === 'book' && card.props.author) parts.push(String(card.props.author));
-  if ((card.type === 'place' || card.type === 'event') && (card.place_name || card.props.city)) {
-    const p = card.place_name && card.place_name !== card.title ? card.place_name : card.props.city;
-    if (p) parts.push(String(p));
-  }
+  if (card.props.year) parts.push(String(card.props.year));
+  if (card.props.author) parts.push(String(card.props.author));
+  const place = card.place_name && card.place_name !== card.title ? card.place_name : card.props.city;
+  if (place) parts.push(String(place));
   if (card.with_whom) parts.push(`с ${card.with_whom}`);
   if (!parts.length && card.summary) parts.push(card.summary);
   return parts.join(' · ');
@@ -30,8 +32,29 @@ export function Thumb({ card, size = 48 }: { card: Card; size?: number }) {
   );
 }
 
-export function CardRow({ card, onPress, onArchive }: { card: Card; onPress: () => void; onArchive?: () => void }) {
+export function confirmDelete(card: Card, onDone?: () => void) {
+  Alert.alert('Удалить карточку?', `«${card.title ?? 'Без названия'}» пропадёт. Оригинал останется в папке приложения.`, [
+    { text: 'Отмена', style: 'cancel' },
+    {
+      text: 'Удалить',
+      style: 'destructive',
+      onPress: () => {
+        void cancelAllFor(card.id).then(() => {
+          deleteCard(card.id);
+          onDone?.();
+        });
+      },
+    },
+  ]);
+}
+
+/** Строка карточки. Свайп справа налево открывает сбоку две кнопки: «В архив» (или «Вернуть») и «Удалить». */
+export function CardRow({ card, onPress, swipe = true }: { card: Card; onPress: () => void; swipe?: boolean }) {
   const c = useColors();
+  const toast = useToast();
+  const ref = useRef<SwipeableMethods>(null);
+  const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
+
   const row = (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.surfaceAlt : c.surface, borderColor: c.border }]}>
       <Thumb card={card} />
@@ -39,11 +62,11 @@ export function CardRow({ card, onPress, onArchive }: { card: Card; onPress: () 
         <Text style={[styles.title, { color: c.text }]} numberOfLines={2}>
           {card.title || 'Без названия'}
         </Text>
-        {card.state === 'pending' ? (
-          <Text style={{ color: c.warn, fontSize: 13 }}>⏳ обрабатывается…{card.error ? ' (ждёт сети или лимита)' : ''}</Text>
-        ) : card.state === 'error' ? (
+        {card.state === 'pending' && !card.error ? (
+          <Text style={{ color: c.warn, fontSize: 13 }}>⏳ обрабатывается…</Text>
+        ) : failed ? (
           <Text style={{ color: c.danger, fontSize: 13 }} numberOfLines={1}>
-            ⚠️ не удалось разобрать, открой чтобы повторить
+            {card.state === 'pending' ? 'ждёт сети или лимита ИИ' : 'не удалось разобрать'}
           </Text>
         ) : (
           <Text style={{ color: c.textDim, fontSize: 13 }} numberOfLines={1}>
@@ -51,21 +74,61 @@ export function CardRow({ card, onPress, onArchive }: { card: Card; onPress: () 
           </Text>
         )}
       </View>
+      {failed ? (
+        <Pressable
+          hitSlop={10}
+          onPress={() => {
+            retryCard(card.id);
+            toast({ text: 'Пробую ещё раз' });
+          }}
+          style={[styles.retry, { backgroundColor: c.surfaceAlt }]}
+        >
+          <Text style={{ fontSize: 18, color: c.text }}>↻</Text>
+        </Pressable>
+      ) : null}
     </Pressable>
   );
-  if (!onArchive) return <View style={styles.wrap}>{row}</View>;
+  if (!swipe) return <View style={styles.wrap}>{row}</View>;
+  const archived = !!card.archived_at;
   return (
     <View style={styles.wrap}>
       <ReanimatedSwipeable
+        ref={ref}
         friction={1.5}
-        leftThreshold={90}
-        overshootLeft={false}
-        renderLeftActions={() => (
-          <View style={[styles.action, { backgroundColor: c.accent }]}>
-            <Text style={{ color: c.accentText, fontWeight: '600' }}>🗄 В архив</Text>
+        rightThreshold={40}
+        overshootRight={false}
+        renderRightActions={() => (
+          <View style={styles.actions}>
+            <Pressable
+              style={[styles.action, { backgroundColor: c.accent }]}
+              onPress={() => {
+                ref.current?.close();
+                if (archived) {
+                  archiveCard(card.id, false);
+                  void syncAutoReminders(card.id);
+                  toast({ text: 'Вернул из архива' });
+                } else {
+                  archiveCard(card.id);
+                  void cancelAllFor(card.id);
+                  toast({ text: `«${card.title}» в архиве`, action: { label: 'Вернуть', run: () => archiveCard(card.id, false) } });
+                }
+              }}
+            >
+              <Text style={{ fontSize: 18 }}>{archived ? '↩︎' : '🗄'}</Text>
+              <Text style={[styles.actionText, { color: c.accentText }]}>{archived ? 'Вернуть' : 'В архив'}</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.action, { backgroundColor: c.danger }]}
+              onPress={() => {
+                ref.current?.close();
+                confirmDelete(card);
+              }}
+            >
+              <Text style={{ fontSize: 18 }}>🗑</Text>
+              <Text style={[styles.actionText, { color: '#fff' }]}>Удалить</Text>
+            </Pressable>
           </View>
         )}
-        onSwipeableOpen={() => onArchive()}
       >
         {row}
       </ReanimatedSwipeable>
@@ -77,5 +140,8 @@ const styles = StyleSheet.create({
   wrap: { marginHorizontal: 12, marginVertical: 4 },
   row: { flexDirection: 'row', gap: 12, padding: 10, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' },
   title: { fontSize: 16, fontWeight: '600', marginBottom: 2 },
-  action: { flex: 1, borderRadius: 14, justifyContent: 'center', paddingLeft: 20 },
+  retry: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', gap: 6, paddingLeft: 8 },
+  action: { width: 76, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  actionText: { fontSize: 12, fontWeight: '600' },
 });

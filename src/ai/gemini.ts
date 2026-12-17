@@ -26,7 +26,7 @@ export class GeminiProvider implements AiProvider {
       p.kind === 'text' ? { text: p.text } : { inline_data: { mime_type: p.mime, data: p.base64 } },
     );
     const body = {
-      systemInstruction: { parts: [{ text: renderSkillPrompt(skill, input.context) }] },
+      systemInstruction: { parts: [{ text: renderSkillPrompt(skill, input.context, input.types) }] },
       contents: [{ role: 'user', parts }],
       generationConfig: {
         responseMimeType: 'application/json',

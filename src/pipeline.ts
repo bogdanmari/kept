@@ -1,15 +1,17 @@
 import { File } from 'expo-file-system';
+import * as Network from 'expo-network';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { db, notifyChange, nowIso } from './db';
 import { errorMessage, log } from './db/log';
 import { ulid } from './lib/ids';
 import { todayContext } from './lib/dates';
-import { fetchPage, geocode, openLibraryLookup, wikiLookup } from './lib/web';
+import { fetchPage, geocode, openLibraryLookup, reverseGeocode, wikiLookup } from './lib/web';
 import { AiError, type AiPart } from './ai/provider';
 import { GeminiProvider } from './ai/gemini';
 import { ARCHIVIST } from './ai/skill';
 import { FALLBACK_MODEL, getApiKey, getModel } from './settings';
-import { assembleCard, getCard, setEnrichment, setState, type CardRow } from './cards';
+import { aiCards, assembleCard, getCard, setEnrichment, setState, type CardRow } from './cards';
+import { allTypes, createType, getType } from './types';
 import { getOriginal, type Original } from './originals';
 import { syncAutoReminders } from './reminders';
 
@@ -42,7 +44,7 @@ function audioMime(m: string | null): string {
 }
 
 /** Готовит вход для модели из оригинала. */
-async function buildInput(o: Original, cardId: string): Promise<AiPart[]> {
+async function buildInput(o: Original, enr: [string, unknown][]): Promise<AiPart[]> {
   const parts: AiPart[] = [];
   const lines: string[] = [];
   if (o.source_app) lines.push(`Источник: ${o.source_app}`);
@@ -56,11 +58,11 @@ async function buildInput(o: Original, cardId: string): Promise<AiPart[]> {
       if (p.description) lines.push(`Описание страницы: ${p.description}`);
       if (p.coords) lines.push(`Координаты из ссылки: ${p.coords.lat}, ${p.coords.lon}`);
       if (p.text) lines.push(`Текст страницы (начало): ${p.text.slice(0, 3000)}`);
-      if (p.image) setEnrichment(cardId, 'props.image', p.image, 'page');
-      if (p.title) setEnrichment(cardId, 'props.link_title', p.title, 'page');
+      if (p.image) enr.push(['props.image', p.image]);
+      if (p.title) enr.push(['props.link_title', p.title]);
       if (p.coords) {
-        setEnrichment(cardId, 'lat', p.coords.lat, 'url');
-        setEnrichment(cardId, 'lon', p.coords.lon, 'url');
+        enr.push(['lat', p.coords.lat]);
+        enr.push(['lon', p.coords.lon]);
       }
     } catch (e) {
       lines.push('(Страницу открыть не удалось, опирайся на ссылку и фразу пользователя.)');
@@ -77,7 +79,7 @@ async function buildInput(o: Original, cardId: string): Promise<AiPart[]> {
   if (o.note) lines.push(`Фраза пользователя: ${o.note}`);
   if (o.kind === 'photo' && o.file_path) {
     lines.push('Картинка приложена ниже.');
-    setEnrichment(cardId, 'props.image', o.file_path, 'original');
+    enr.push(['props.image', o.file_path]);
   }
   if (o.kind === 'audio' && o.file_path) lines.push('Голосовое сообщение приложено ниже: расшифруй его в transcript.');
   if (o.note_audio_path) lines.push('Пользователь надиктовал фразу голосом (второй аудиофайл): учти её как фразу пользователя.');
@@ -92,7 +94,23 @@ async function buildInput(o: Original, cardId: string): Promise<AiPart[]> {
   return parts;
 }
 
-/** Обрабатывает одну карточку: ИИ → поля → опознание → напоминания. */
+const cityCache = new Map<string, string | null>();
+async function locationContext(o: Original): Promise<string> {
+  if (o.lat == null || o.lon == null) return '';
+  const k = `${o.lat.toFixed(2)},${o.lon.toFixed(2)}`;
+  if (!cityCache.has(k)) {
+    try {
+      const r = await reverseGeocode(o.lat, o.lon);
+      cityCache.set(k, r?.city ?? null);
+    } catch {
+      cityCache.set(k, null);
+    }
+  }
+  const city = cityCache.get(k);
+  return `Пользователь при сохранении находился здесь: ${o.lat.toFixed(4)}, ${o.lon.toFixed(4)}${city ? ` (город ${city})` : ''}.`;
+}
+
+/** Обрабатывает одно сохранение: ИИ → одна или несколько карточек → опознание → напоминания. */
 export async function processCard(cardId: string): Promise<void> {
   const d = db();
   const card = d.getFirstSync<CardRow>('SELECT * FROM cards WHERE id = ?', cardId);
@@ -102,15 +120,18 @@ export async function processCard(cardId: string): Promise<void> {
     setState(cardId, 'error', 'Оригинал не найден');
     return;
   }
-  d.runSync('UPDATE cards SET attempts = attempts + 1 WHERE id = ?', cardId);
-  const parts = await buildInput(o, cardId);
+  d.runSync('UPDATE cards SET attempts = attempts + 1 WHERE original_id = ?', o.id);
+  const enr: [string, unknown][] = [];
+  const parts = await buildInput(o, enr);
   const p = await provider();
+  const context = [todayContext(), await locationContext(o)].filter(Boolean).join('\n');
   let result;
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      result = await p.classify({ parts, context: todayContext() }, ARCHIVIST);
-      if (typeof result.json.type !== 'string' || typeof result.json.title !== 'string') {
+      result = await p.classify({ parts, context, types: allTypes() }, ARCHIVIST);
+      const items = aiCards(result.json);
+      if (!items.length || items.some((c) => typeof c.type !== 'string' || typeof c.title !== 'string')) {
         throw new AiError('Ответ без типа или названия', true, result.raw);
       }
       break;
@@ -121,36 +142,76 @@ export async function processCard(cardId: string): Promise<void> {
     }
   }
   if (!result) throw lastErr;
-  log('ai', `Ответ ИИ (${result.model}) для «${String(result.json.title)}»`, { input: parts.filter((x) => x.kind === 'text'), output: result.json });
+  const json = result.json;
+  // Новые типы, которые предложил ИИ
+  if (Array.isArray(json.new_types)) {
+    for (const nt of json.new_types as any[]) {
+      if (!nt?.label) continue;
+      const id = createType({ id: nt.id, label: nt.label, plural: nt.plural, icon: nt.icon, fields: nt.fields, hasPlace: !!nt.has_place });
+      // ИИ мог сослаться на тип по своему id, а мы нормализовали его
+      for (const c of aiCards(json)) if (c.type === nt.id) c.type = id;
+      log('info', `ИИ завёл новый тип «${nt.label}»`, nt);
+    }
+  }
+  const items = aiCards(json);
+  log('ai', `Ответ ИИ (${result.model}): ${items.map((c) => `«${String(c.title)}»`).join(', ')}`, { input: parts.filter((x) => x.kind === 'text'), output: json });
   d.runSync(
-    'INSERT INTO ai_results(id, card_id, skill_id, skill_version, model, raw_json, created_at) VALUES (?,?,?,?,?,?,?)',
-    ulid(), cardId, ARCHIVIST.id, ARCHIVIST.version, result.model, JSON.stringify(result.json), nowIso(),
+    'INSERT INTO ai_results(id, card_id, original_id, skill_id, skill_version, model, raw_json, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    ulid(), cardId, o.id, ARCHIVIST.id, ARCHIVIST.version, result.model, JSON.stringify(json), nowIso(),
   );
-  assembleCard(cardId);
-  setState(cardId, 'ready', null);
-  try {
-    await enrich(cardId);
-  } catch (e) {
-    log('warn', 'Опознание объекта не удалось', errorMessage(e));
+  // Карточки этого сохранения: по одной на каждую карточку из ответа
+  const existing = d.getAllSync<{ id: string; slot: number }>('SELECT id, slot FROM cards WHERE original_id = ? ORDER BY slot', o.id);
+  const ids: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    let id = existing.find((e) => e.slot === i)?.id;
+    if (!id) {
+      id = ulid();
+      const now = nowIso();
+      d.runSync(
+        `INSERT INTO cards(id, original_id, type, title, state, slot, created_at, updated_at) VALUES (?,?,?,?, 'pending', ?, ?, ?)`,
+        id, o.id, null, String(items[i].title ?? ''), i, now, now,
+      );
+    }
+    ids.push(id);
   }
-  assembleCard(cardId);
+  for (const id of ids) {
+    for (const [field, value] of enr) setEnrichment(id, field, value, 'page');
+    assembleCard(id);
+    setState(id, 'ready', null);
+  }
+  for (const e of existing) if (!ids.includes(e.id)) setState(e.id, 'ready', null);
   notifyChange();
-  try {
-    await syncAutoReminders(cardId);
-  } catch (e) {
-    log('warn', 'Напоминания не поставлены', errorMessage(e));
+  for (const id of ids) {
+    try {
+      await enrich(id, o);
+    } catch (e) {
+      log('warn', 'Опознание объекта не удалось', errorMessage(e));
+    }
+    assembleCard(id);
+    try {
+      await syncAutoReminders(id);
+    } catch (e) {
+      log('warn', 'Напоминания не поставлены', errorMessage(e));
+    }
   }
+  notifyChange();
 }
 
 /** Опознание во внешних базах. Не обязательно: при ошибке карточка остаётся как есть. */
-export async function enrich(cardId: string) {
+export async function enrich(cardId: string, o?: Original | null) {
   const c = getCard(cardId);
   if (!c) return;
-  if ((c.type === 'place' || c.type === 'event') && (c.lat === null || c.lon === null)) {
-    const q = [c.place_name ?? (c.type === 'place' ? c.title : null), c.address, c.props.city].filter(Boolean).join(', ');
+  const orig = o ?? getOriginal(c.original_id);
+  const near = orig?.lat != null && orig?.lon != null ? { lat: orig.lat, lon: orig.lon } : null;
+  const wantsPlace = getType(c.type).hasPlace || !!c.place_name || !!c.address;
+  if (wantsPlace && (c.lat === null || c.lon === null)) {
+    const q = [c.place_name ?? (getType(c.type).hasPlace ? c.title : null), c.address, c.props.city].filter(Boolean).join(', ');
     if (q) {
-      let g = await geocode(q);
+      // Город не назван: ищем рядом с человеком
+      const useNear = !c.props.city ? near : null;
+      let g = await geocode(q, useNear);
       if (!g && c.props.city && c.place_name) g = await geocode(`${c.place_name} ${c.props.city}`);
+      if (!g && useNear && c.place_name) g = await geocode(c.place_name, useNear);
       if (g) {
         setEnrichment(cardId, 'lat', g.lat, 'nominatim');
         setEnrichment(cardId, 'lon', g.lon, 'nominatim');
@@ -181,6 +242,26 @@ export async function enrich(cardId: string) {
   }
 }
 
+async function online(): Promise<boolean> {
+  try {
+    const st = await Network.getNetworkStateAsync();
+    return st.isConnected !== false && st.isInternetReachable !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Как только появилась сеть, сразу разбираем очередь. */
+export function watchNetwork(): () => void {
+  const sub = Network.addNetworkStateListener((st) => {
+    if (st.isConnected && st.isInternetReachable !== false) {
+      pausedUntil = 0;
+      void processQueue();
+    }
+  });
+  return () => sub.remove();
+}
+
 /** Очередь обработки: по одной карточке, с паузой при лимитах и без сети. */
 export async function processQueue(): Promise<void> {
   if (running || Date.now() < pausedUntil) return;
@@ -191,6 +272,7 @@ export async function processQueue(): Promise<void> {
         "SELECT id, attempts FROM cards WHERE state = 'pending' ORDER BY created_at ASC LIMIT 1",
       );
       if (!next) break;
+      if (!(await online())) break;
       try {
         await processCard(next.id);
       } catch (e) {
@@ -199,12 +281,13 @@ export async function processQueue(): Promise<void> {
         log('error', `Обработка не удалась: ${msg}`, e instanceof AiError ? { message: e.message, details: e.details } : e);
         if (retryable && next.attempts + 1 < 5) {
           // оставляем в очереди и делаем паузу
-          db().runSync('UPDATE cards SET error = ? WHERE id = ?', msg, next.id);
+          db().runSync('UPDATE cards SET error = ? WHERE original_id = (SELECT original_id FROM cards WHERE id = ?)', msg, next.id);
           pausedUntil = Date.now() + (/\b429\b/.test(msg) ? 60_000 : 20_000);
           notifyChange();
           break;
         }
-        setState(next.id, 'error', msg);
+        db().runSync("UPDATE cards SET state = 'error', error = ? WHERE original_id = (SELECT original_id FROM cards WHERE id = ?) AND state = 'pending'", msg, next.id);
+        notifyChange();
       }
     }
   } finally {
@@ -213,7 +296,7 @@ export async function processQueue(): Promise<void> {
 }
 
 export function retryCard(cardId: string) {
-  db().runSync("UPDATE cards SET state = 'pending', error = NULL, attempts = 0 WHERE id = ?", cardId);
+  db().runSync("UPDATE cards SET state = 'pending', error = NULL, attempts = 0 WHERE original_id = (SELECT original_id FROM cards WHERE id = ?)", cardId);
   pausedUntil = 0;
   notifyChange();
   void processQueue();

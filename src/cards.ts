@@ -1,7 +1,8 @@
 import { db, notifyChange, nowIso } from './db';
 import { ulid } from './lib/ids';
 import { normalizeDate } from './lib/dates';
-import { CARD_TYPES, type CardType } from './theme';
+import type { CardType } from './theme';
+import { getType, typeExists } from './types';
 import { getOriginal } from './originals';
 
 export type CardState = 'pending' | 'ready' | 'error';
@@ -27,6 +28,7 @@ export type CardRow = {
   state: CardState;
   error: string | null;
   attempts: number;
+  slot: number;
   created_at: string;
   updated_at: string;
 };
@@ -72,17 +74,39 @@ type Fields = Record<string, unknown> & { props: Props };
 const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : typeof v === 'string' && v.trim() && isFinite(+v) ? +v : null);
 
-/** Код переводит ответ ИИ в поля карточки. */
-export function aiToFields(j: Record<string, unknown>): Fields {
-  const type = CARD_TYPES.includes(j.type as CardType) ? (j.type as CardType) : 'note';
+/** Достаёт из ответа ИИ список карточек (новый формат {cards:[...]} или старый — одна карточка). */
+export function aiCards(raw: Record<string, unknown>): Record<string, unknown>[] {
+  if (Array.isArray(raw.cards)) return raw.cards.filter((c) => c && typeof c === 'object') as Record<string, unknown>[];
+  return [raw];
+}
+
+const LEGACY_PROPS = ['city', 'category', 'film_kind', 'author', 'book_kind', 'source_site', 'price', 'note_text', 'transcript', 'search_query', 'clarify'];
+
+/** Код переводит одну карточку из ответа ИИ в поля карточки. */
+export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unknown>): Fields {
+  const t = s(j.type);
+  const type = t && typeExists(t) ? t : 'note';
   const tags = Array.isArray(j.tags) ? (j.tags as unknown[]).map(s).filter(Boolean).slice(0, 3) : [];
   const props: Props = {};
-  for (const k of ['city', 'category', 'film_kind', 'author', 'book_kind', 'source_site', 'price', 'note_text', 'transcript', 'search_query', 'clarify']) {
+  for (const k of LEGACY_PROPS) {
     const v = s(j[k]);
     if (v) props[k] = v;
   }
   const year = n(j.year);
   if (year) props.year = Math.round(year);
+  const def = getType(type);
+  if (Array.isArray(j.fields)) {
+    for (const f of j.fields as { key?: unknown; value?: unknown }[]) {
+      const key = s(f?.key);
+      const val = s(f?.value);
+      if (!key || !val) continue;
+      const fd = def.fields.find((x) => x.key === key);
+      if (fd?.kind === 'number' && isFinite(Number(val.replace(/\s/g, '').replace(',', '.')))) props[key] = Number(val.replace(/\s/g, '').replace(',', '.'));
+      else props[key] = val;
+    }
+  }
+  const tr = raw ? s(raw.transcript) : null;
+  if (tr && !props.transcript) props.transcript = tr;
   const lat = n(j.lat);
   const lon = n(j.lon);
   const okCoords = lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
@@ -118,18 +142,28 @@ export function assembleCard(cardId: string) {
   const d = db();
   const card = d.getFirstSync<CardRow>('SELECT * FROM cards WHERE id = ?', cardId);
   if (!card) return;
-  const ai = d.getFirstSync<{ raw_json: string }>('SELECT raw_json FROM ai_results WHERE card_id = ? ORDER BY created_at DESC, id DESC LIMIT 1', cardId);
-  let f: Fields;
-  if (ai) {
+  const results = d.getAllSync<{ raw_json: string }>(
+    'SELECT raw_json FROM ai_results WHERE original_id = ? ORDER BY created_at DESC, id DESC LIMIT 10',
+    card.original_id,
+  );
+  let f: Fields | null = null;
+  for (const r of results) {
     try {
-      f = aiToFields(JSON.parse(ai.raw_json));
-    } catch {
-      f = { props: {} };
-    }
+      const raw = JSON.parse(r.raw_json);
+      const item = aiCards(raw)[card.slot ?? 0];
+      if (item) {
+        f = aiToFields(item, raw);
+        break;
+      }
+    } catch {}
+  }
+  if (f) {
+    // ok
   } else {
     const c = parseCard(card);
     f = { type: c.type, title: c.title, props: {}, tags: [] };
   }
+  f = f as Fields;
   f.archived_at = null;
   f.entity_ref = null;
   const enr = d.getAllSync<{ field: string; value: string | null }>('SELECT field, value FROM enrichments WHERE card_id = ?', cardId);
@@ -194,6 +228,19 @@ export function addCorrection(cardId: string, field: string, value: unknown) {
   notifyChange();
 }
 
+/** Несколько правок разом (например, место с карты: координаты + адрес). */
+export function addCorrections(cardId: string, changes: [string, unknown][]) {
+  const now = nowIso();
+  for (const [field, value] of changes) {
+    db().runSync(
+      'INSERT INTO corrections(id, card_id, field, value, created_at) VALUES (?,?,?,?,?)',
+      ulid(), cardId, field, value === undefined ? null : JSON.stringify(value), now,
+    );
+  }
+  assembleCard(cardId);
+  notifyChange();
+}
+
 export function setEnrichment(cardId: string, field: string, value: unknown, source: string) {
   db().runSync(
     'INSERT OR REPLACE INTO enrichments(card_id, field, value, source, created_at) VALUES (?,?,?,?,?)',
@@ -212,7 +259,7 @@ export function archiveCard(cardId: string, archived = true) {
 
 export function deleteCard(cardId: string) {
   const d = db();
-  for (const t of ['ai_results', 'corrections', 'enrichments', 'reminders', 'cards_fts']) d.runSync(`DELETE FROM ${t} WHERE card_id = ?`, cardId);
+  for (const t of ['corrections', 'enrichments', 'reminders', 'cards_fts']) d.runSync(`DELETE FROM ${t} WHERE card_id = ?`, cardId);
   d.runSync('DELETE FROM cards WHERE id = ?', cardId);
   notifyChange();
 }
@@ -229,7 +276,7 @@ export function allCards(includeArchived = false): Card[] {
   return rows.map(parseCard);
 }
 
-export function searchCards(q: string, opts: { archived: boolean; types: CardType[]; period: 'all' | 'future' | 'past' }): Card[] {
+export function searchCards(q: string, opts: { archived: boolean | null; types: CardType[]; period: 'all' | 'future' | 'past' }): Card[] {
   const tokens = q
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -241,7 +288,8 @@ export function searchCards(q: string, opts: { archived: boolean; types: CardTyp
     where.push('id IN (SELECT card_id FROM cards_fts WHERE cards_fts MATCH ?)');
     args.push(tokens.map((t) => `"${t.replace(/"/g, '')}"*`).join(' '));
   }
-  where.push(opts.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
+  if (opts.archived !== null) where.push(opts.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
+  if (!where.length) where.push('1=1');
   if (opts.types.length) {
     where.push(`type IN (${opts.types.map(() => '?').join(',')})`);
     args.push(...opts.types);
@@ -261,11 +309,52 @@ export function searchCards(q: string, opts: { archived: boolean; types: CardTyp
   return rows.map(parseCard);
 }
 
-export function aiHistory(cardId: string) {
+export function aiHistory(originalId: string) {
   return db().getAllSync<{ id: string; model: string; skill_id: string; skill_version: number; raw_json: string; created_at: string }>(
-    'SELECT * FROM ai_results WHERE card_id = ? ORDER BY created_at DESC',
-    cardId,
+    'SELECT * FROM ai_results WHERE original_id = ? ORDER BY created_at DESC',
+    originalId,
   );
+}
+
+/** «Связанное»: карточки из того же сохранения и похожие (тот же человек, то же место, общие теги). */
+export function relatedCards(card: Card, limit = 6): { card: Card; reason: string }[] {
+  const out: { card: Card; reason: string }[] = [];
+  const seen = new Set([card.id]);
+  const push = (rows: CardRow[], reason: string) => {
+    for (const r of rows) {
+      if (seen.has(r.id) || out.length >= limit) continue;
+      seen.add(r.id);
+      out.push({ card: parseCard(r), reason });
+    }
+  };
+  const d = db();
+  push(d.getAllSync<CardRow>('SELECT * FROM cards WHERE original_id = ? AND id != ? ORDER BY slot', card.original_id, card.id), 'из того же сохранения');
+  if (card.with_whom) {
+    push(d.getAllSync<CardRow>("SELECT * FROM cards WHERE archived_at IS NULL AND lower(with_whom) = lower(?) ORDER BY created_at DESC LIMIT 10", card.with_whom), `тоже с ${card.with_whom}`);
+  }
+  if (card.place_name) {
+    push(d.getAllSync<CardRow>('SELECT * FROM cards WHERE archived_at IS NULL AND lower(place_name) = lower(?) ORDER BY created_at DESC LIMIT 10', card.place_name), `тоже в ${card.place_name}`);
+  }
+  for (const tag of card.tags) {
+    push(d.getAllSync<CardRow>(`SELECT * FROM cards WHERE archived_at IS NULL AND tags LIKE ? ORDER BY created_at DESC LIMIT 10`, `%"${tag}"%`), `тег «${tag}»`);
+  }
+  return out;
+}
+
+export function allTags(): string[] {
+  const rows = db().getAllSync<{ tags: string | null }>('SELECT tags FROM cards WHERE tags IS NOT NULL');
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    try {
+      for (const t of JSON.parse(r.tags ?? '[]') as string[]) m.set(t, (m.get(t) ?? 0) + 1);
+    } catch {}
+  }
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+}
+
+export function typeCounts(): Map<string, number> {
+  const rows = db().getAllSync<{ type: string | null; n: number }>('SELECT type, COUNT(*) n FROM cards WHERE archived_at IS NULL GROUP BY type');
+  return new Map(rows.map((r) => [r.type ?? 'note', r.n]));
 }
 
 export function setState(cardId: string, state: CardState, error: string | null = null) {
