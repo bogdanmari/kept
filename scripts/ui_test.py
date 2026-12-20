@@ -114,7 +114,7 @@ time.sleep(1)
 shot('home-empty')
 
 # --- Чат: свайп вправо открывает чат слева
-swipe(int(W * 0.1), int(H * 0.5), int(W * 0.9), int(H * 0.5))
+swipe(int(W * 0.2), int(H * 0.6), int(W * 0.85), int(H * 0.6), 350)
 shot('chat-empty')
 field = find(r'Сохрани или спроси', attr=('text', 'hint'))
 if field is None:
@@ -182,7 +182,7 @@ if tap(r'Inception|Начало|Разбираю|Без названия|фил�
         note('after back from card: not in chat')
 
 # --- Главная: пространства, «Все», карточка из списка
-swipe(int(W * 0.9), int(H * 0.5), int(W * 0.1), int(H * 0.5))
+swipe(int(W * 0.8), int(H * 0.6), int(W * 0.15), int(H * 0.6), 350)
 time.sleep(1)
 shot('home-with-card')
 for name in ['Галерея', 'Люди', 'Чек']:
@@ -190,7 +190,7 @@ for name in ['Галерея', 'Люди', 'Чек']:
         shot(f'space-{name}')
         key(4, 2)
     else:
-        swipe(int(W * 0.8), int(H * 0.45), int(W * 0.3), int(H * 0.45), 300, 1)
+        swipe(int(W * 0.8), int(H * 0.2), int(W * 0.3), int(H * 0.2), 300, 1)
         if tap(name, 2):
             shot(f'space-{name}')
             key(4, 2)
@@ -222,7 +222,7 @@ if tap(r'^Все$', 2, required=False):
     key(4, 1.5)
 
 # Лента справа
-swipe(int(W * 0.9), int(H * 0.5), int(W * 0.1), int(H * 0.5))
+swipe(int(W * 0.8), int(H * 0.6), int(W * 0.15), int(H * 0.6), 350)
 shot('feed')
 
 if not top_activity_is_kept():
