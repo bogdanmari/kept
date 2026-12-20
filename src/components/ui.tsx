@@ -204,3 +204,37 @@ const styles = StyleSheet.create({
   sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 24, marginBottom: 6, marginHorizontal: 22 },
   section: { fontSize: 13, fontWeight: '700' },
 });
+
+/** Круглая салатовая кнопка чата в правом нижнем углу внутренних экранов. */
+export function ChatFab({ onPress, bottom = 0 }: { onPress: () => void; bottom?: number }) {
+  const c = useColors();
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => [
+        {
+          position: 'absolute',
+          right: 18,
+          bottom: bottom + 18,
+          width: 60,
+          height: 60,
+          borderRadius: 30,
+          backgroundColor: c.lime,
+          borderWidth: c.dark ? 0 : 1.5,
+          borderColor: c.text,
+          alignItems: 'center',
+          justifyContent: 'center',
+          elevation: 6,
+          shadowColor: '#000',
+          shadowOpacity: 0.22,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: 6 },
+          transform: [{ scale: pressed ? 0.94 : 1 }],
+        },
+      ]}
+    >
+      <Icon name="chat" size={25} color={c.limeText} stroke={2.2} />
+    </Pressable>
+  );
+}

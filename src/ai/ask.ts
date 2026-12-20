@@ -1,13 +1,14 @@
 // Навык «Вопрос к своей памяти»: отвечает только по сохранённым карточкам.
 import type { Card } from '../cards';
-import { getType } from '../types';
+import { getType, typeFields } from '../types';
+import { isEmptyValue, valueText } from '../fields';
 import type { Skill } from './skill';
 
 const str = (description: string) => ({ type: 'string', description });
 
 export const ASK: Skill = {
   id: 'ask',
-  version: 2,
+  version: 3,
   name: 'Вопрос или команда к памяти',
   prompt: `Ты отвечаешь на вопрос человека о том, что он сохранил в приложении личной памяти Kept.
 Отвечай ТОЛЬКО по списку карточек ниже. Ничего не придумывай и не советуй того, чего нет в карточках.
@@ -19,10 +20,13 @@ card_ids: id карточек, на которые опирается ответ
 
 КОМАНДЫ. Если человек просит что-то сделать с карточками, заполни action, а сам ничего не делай: приложение покажет, что будет сделано, и спросит «да».
 - «удали …» → kind delete; «в архив / убери / посмотрел / сходил» → archive; «верни из архива» → unarchive.
-- «поменяй / поставь / перенеси …» → kind edit, changes: поле и новое значение. Поля: title, summary, date_start, date_end, with_whom, place_name, address, tags (через запятую), type (id типа).
+- «поменяй / поставь / перенеси / оцени …» → kind edit, changes: поле и новое значение. Поля: title, summary, date_start, date_end, expires_at, with_whom, place_name, address, tags (через запятую), type (id категории), favorite (да/нет — избранное), hidden (да/нет — скрыть), а также любое поле из словаря полей по его id (например my_rating «4/5», price «500 ₽», checklist «пункт; пункт»).
   Даты в формате YYYY-MM-DD или YYYY-MM-DDTHH:mm, считай от сегодняшней даты из контекста.
+- «напомни …» → kind remind, remind_at (YYYY-MM-DDTHH:mm; если время не названо — 10:00, «вечером» — 19:00) и card_ids, к каким карточкам. Если карточка не ясна из вопроса и контекста, kind none и уточни.
+- «покажи оценку цифрами / звёздами», «цену коротко» → kind set_display: field_id (id поля из словаря) и display (вариант показа: для рейтинга stars, digits5, ten, percent, bar; для даты relative, full, short; для длительности hm, minutes, clock; для чек-листа list, progress; для денег plain, compact).
 - «создай тип / категорию …» → kind create_type, type_label (ед. число) и type_plural.
 - Найти, показать, спросить — это не команда: kind none, просто ответ с card_ids.
+СКРЫТЫЕ карточки (помечены «скрыто») не упоминай и не показывай, если человек явно не спросил про скрытое.
 action.card_ids: ровно те карточки, к которым применить команду (только id из списка). Если непонятно, какие, kind none и уточни в answer.
 action.summary: что будет сделано, одной фразой («Удалю 2 карточки: …»). В answer то же коротко.`,
   schema: {
@@ -35,19 +39,22 @@ action.summary: что будет сделано, одной фразой («У�
       action: {
         type: 'object',
         properties: {
-          kind: { type: 'string', enum: ['none', 'archive', 'unarchive', 'delete', 'edit', 'create_type'] },
+          kind: { type: 'string', enum: ['none', 'archive', 'unarchive', 'delete', 'edit', 'create_type', 'remind', 'set_display'] },
           card_ids: { type: 'array', items: { type: 'string' }, maxItems: 50 },
           changes: {
             type: 'array',
             items: {
               type: 'object',
               properties: {
-                field: { type: 'string', enum: ['title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'tags', 'type'] },
+                field: str('Общее поле (title, summary, date_start, date_end, expires_at, with_whom, place_name, address, tags, type, favorite, hidden) или id поля словаря'),
                 value: str('Новое значение; пустая строка = очистить'),
               },
               required: ['field', 'value'],
             },
           },
+          remind_at: str('Когда напомнить, YYYY-MM-DDTHH:mm'),
+          field_id: str('id поля для set_display'),
+          display: str('вариант показа для set_display'),
           type_label: str('Название нового типа, ед. число'),
           type_plural: str('Название нового типа, мн. число'),
           summary: str('Что будет сделано, одной фразой'),
@@ -84,7 +91,14 @@ export function cardLine(c: Card): string {
     c.props.city ? `город: ${String(c.props.city)}` : null,
     c.with_whom ? `с кем: ${c.with_whom}` : null,
     c.tags.length ? `теги: ${c.tags.join(', ')}` : null,
+    ...typeFields(t)
+      .filter((f) => !isEmptyValue(c.props[f.key]))
+      .slice(0, 6)
+      .map((f) => `${f.label.toLowerCase()}: ${valueText({ ...f, display: f.dtype === 'date' ? 'full' : f.dtype === 'rating' ? 'digits5' : null }, c.props[f.key])}`),
+    c.favorite ? 'в избранном' : null,
+    c.expires_at ? `актуально до: ${c.expires_at}` : null,
     c.archived_at ? 'в архиве' : null,
+    c.hidden ? 'скрыто' : null,
   ].filter(Boolean);
   return `[${c.id}] ${t.label}: ${c.title ?? 'без названия'} — ${bits.join('; ')}`;
 }

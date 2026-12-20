@@ -1,8 +1,11 @@
 // Типы карточек = данные, а не код. Все наследуют базовую «Карточку» (общие поля) и добавляют свои.
 import { db, notifyChange, nowIso } from './db';
+import { DATA_TYPE_IDS, ensureField, getField, type DataType, type FieldDef } from './fields';
 
 export type FieldKind = 'text' | 'longtext' | 'number' | 'enum';
-export type TypeField = { key: string; label: string; kind: FieldKind; options?: { value: string; label: string }[] };
+/** Поле категории = ссылка на поле словаря (key = id поля). kind/options остались от старых сборок. */
+export type TypeField = { key: string; label: string; kind: FieldKind; options?: { value: string; label: string }[]; dtype?: DataType };
+export type ResolvedField = FieldDef & { key: string };
 
 export type CardTypeDef = {
   id: string;
@@ -55,7 +58,21 @@ type Row = { id: string; label: string; plural: string; icon: string; color: str
 
 let cache: CardTypeDef[] | null = null;
 
-export function seedTypes() {
+/** Стартовых категорий больше нет: ИИ заводит их сам под каждого человека. Остаётся только запасная «Заметка». */
+export function ensureNoteType(): string {
+  if (!typeExists('note')) {
+    const t = BUILTIN[4];
+    db().runSync(
+      `INSERT OR IGNORE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)`,
+      t.id, t.label, t.plural, 'note', '#5E7A5A', 'card', JSON.stringify(t.fields), 0, nowIso(),
+    );
+    cache = null;
+  }
+  return 'note';
+}
+
+/** Старые стартовые категории (только для старых сборок, новым людям не создаются). */
+export function legacySeedTypes() {
   const d = db();
   for (const t of BUILTIN) {
     d.runSync(
@@ -99,18 +116,29 @@ export function slugify(s: string): string {
 }
 
 /** Новый тип, который предложил ИИ (или человек). Возвращает id. */
-export function createType(input: { id?: string; label: string; plural?: string; icon?: string; fields?: Partial<TypeField>[]; hasPlace?: boolean }): string {
+type NewField = { id?: string; key?: string; label?: string; kind?: string; dtype?: string; synonyms?: string[]; options?: string[]; unit?: string };
+
+export function createType(input: { id?: string; label: string; plural?: string; icon?: string; fields?: NewField[]; hasPlace?: boolean }): string {
   const norm = (x?: string) => (x ?? '').trim().toLowerCase();
   const same = allTypes().find((t) => [norm(t.label), norm(t.plural)].some((v) => v && (v === norm(input.label) || v === norm(input.plural))));
   if (same) return same.id;
   let id = slugify(input.id || input.label);
   if (typeExists(id)) return id;
   if (id === 'card') id = 'card_2';
-  const fields: TypeField[] = (input.fields ?? [])
-    .filter((f) => f.label || f.key)
-    .map((f): TypeField => ({ key: slugify(f.key || f.label || 'field'), label: (f.label || f.key || '').trim(), kind: f.kind === 'number' || f.kind === 'longtext' ? f.kind : 'text' }))
-    .filter((f) => !BASE_FIELDS.includes(f.key) && !BASE_FIELDS.includes(`props.${f.key}`))
-    .slice(0, 8);
+  const fields: TypeField[] = [];
+  for (const f of input.fields ?? []) {
+    const label = (f.label || '').trim();
+    const ref = f.id || f.key;
+    if (!label && !ref) continue;
+    const legacy = f.kind === 'number' ? 'number' : f.kind === 'longtext' ? 'text' : undefined;
+    const dtype = DATA_TYPE_IDS.includes(f.dtype as DataType) ? f.dtype : legacy;
+    // Сначала существующее поле словаря (по id, названию или синониму), иначе новое
+    const key = ensureField({ id: ref, label: label || ref!, dtype, synonyms: f.synonyms, options: f.options, unit: f.unit });
+    if (BASE_FIELDS.includes(key) || BASE_FIELDS.includes(`props.${key}`) || fields.some((x) => x.key === key)) continue;
+    const def = getField(key);
+    fields.push({ key, label: def?.label ?? label, kind: 'text', dtype: def?.dtype });
+    if (fields.length >= 8) break;
+  }
   const color = PALETTE[allTypes().length % PALETTE.length];
   db().runSync(
     `INSERT OR IGNORE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)`,
@@ -128,11 +156,30 @@ export function updateTypeFields(typeId: string, fields: TypeField[]) {
   notifyChange();
 }
 
-export function addTypeField(typeId: string, label: string, kind: FieldKind = 'text') {
+export function addTypeField(typeId: string, label: string, dtype?: DataType) {
   const t = getType(typeId);
-  let key = slugify(label);
-  while (t.fields.some((f) => f.key === key) || BASE_FIELDS.includes(`props.${key}`)) key += '_2';
-  updateTypeFields(typeId, [...t.fields, { key, label: label.trim(), kind }]);
+  const key = ensureField({ label: label.trim(), dtype });
+  if (t.fields.some((f) => f.key === key) || BASE_FIELDS.includes(`props.${key}`)) return;
+  const def = getField(key);
+  updateTypeFields(typeId, [...t.fields, { key, label: def?.label ?? label.trim(), kind: 'text', dtype: def?.dtype }]);
+}
+
+const LEGACY_DTYPE: Record<FieldKind, DataType> = { text: 'string', longtext: 'text', number: 'number', enum: 'one_of' };
+
+/** Поля категории вместе с их типом данных и видом показа из словаря. */
+export function typeFields(t: CardTypeDef): ResolvedField[] {
+  return t.fields.map((f) => {
+    const def = getField(f.key);
+    if (def) return { ...def, key: f.key, label: f.label || def.label };
+    return {
+      key: f.key,
+      id: f.key,
+      label: f.label,
+      dtype: f.dtype ?? LEGACY_DTYPE[f.kind] ?? 'string',
+      synonyms: [],
+      options: f.options?.map((o) => o.label) ?? null,
+    };
+  });
 }
 
 export function renameTypeField(typeId: string, key: string, label: string) {
@@ -149,13 +196,13 @@ export function invalidateTypes() {
   cache = null;
 }
 
-/** Удаляет свою (не встроенную) категорию, если в ней нет карточек. */
+/** Удаляет категорию, если в ней нет карточек. */
 export function deleteType(typeId: string): boolean {
   const t = allTypes().find((x) => x.id === typeId);
-  if (!t || t.builtin) return false;
+  if (!t) return false;
   const n = db().getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM cards WHERE type = ?', typeId)?.n ?? 0;
   if (n > 0) return false;
-  db().runSync('DELETE FROM card_types WHERE id = ? AND builtin = 0', typeId);
+  db().runSync('DELETE FROM card_types WHERE id = ?', typeId);
   cache = null;
   notifyChange();
   return true;

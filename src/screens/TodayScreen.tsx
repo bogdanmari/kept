@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { allCards, type Card } from '../cards';
+import { addCorrection, allCards, archiveCard, expiredCards, type Card } from '../cards';
 import { CardRow } from '../components/CardRow';
 import { Text } from '../components/Text';
 import { Empty, Logo } from '../components/ui';
@@ -43,6 +43,7 @@ export function TodayScreen() {
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const cards = useLive(() => allCards(false)) ?? [];
+  const expired = useLive(() => expiredCards()) ?? [];
   const [here, setHere] = useState<Coords | null>(null);
   useEffect(() => {
     void currentCoords({ ask: false }).then(setHere);
@@ -94,7 +95,28 @@ export function TodayScreen() {
       </View>
       <Text style={[styles.title, { color: c.text }]}>Лента</Text>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 70 }}>
-        {sections.length ? (
+        {expired.length ? (
+          <View>
+            <View style={styles.label}>
+              <Text style={{ color: c.text, fontSize: 17, fontWeight: '800', letterSpacing: -0.3 }}>Срок вышел</Text>
+              <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '600' }}>убрать в архив?</Text>
+            </View>
+            {expired.slice(0, 5).map((x) => (
+              <View key={x.id}>
+                <CardRow card={x} swipe={false} onPress={() => open(x)} />
+                <View style={styles.actions}>
+                  <Pressable onPress={() => archiveCard(x.id)} style={[styles.act, { backgroundColor: c.text }]}>
+                    <Text style={{ color: c.bg, fontWeight: '700', fontSize: 13 }}>В архив</Text>
+                  </Pressable>
+                  <Pressable onPress={() => addCorrection(x.id, 'expires_at', null)} style={[styles.act, { borderWidth: 1, borderColor: c.border }]}>
+                    <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Оставить</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {sections.length || expired.length ? (
           sections.map((s) => (
             <View key={s.title}>
               <View style={styles.label}>
@@ -117,5 +139,7 @@ export function TodayScreen() {
 const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
   title: { fontSize: 40, lineHeight: 44, fontWeight: '900', letterSpacing: -2, paddingHorizontal: 20, marginTop: 4 },
+  actions: { flexDirection: 'row', gap: 8, paddingLeft: 80, paddingBottom: 10, marginTop: -4 },
+  act: { height: 32, borderRadius: 16, paddingHorizontal: 14, justifyContent: 'center' },
   label: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 6 },
 });

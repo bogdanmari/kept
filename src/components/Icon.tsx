@@ -61,6 +61,8 @@ const P: Record<string, string> = {
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7v5l3 2',
   journal: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3',
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
+  eyeoff: 'M3 3l18 18M10.6 6.1A9.6 9.6 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-2.9 3.4M6.6 6.6C4.3 8.2 3 12 3 12s4 6 9 6a9 9 0 0 0 4.3-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  starfill: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
   grid: 'M4 6a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM13 6a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2zM4 15a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM13 15a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2z',
 };
 
@@ -96,7 +98,7 @@ export const Icon = memo(function Icon({ name, size = 22, color, stroke = 2 }: {
   }
   const d = P[name] ?? P.spark;
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill={name === 'play' || name === 'stop' ? col : 'none'} stroke={col} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill={name === 'play' || name === 'stop' || name === 'starfill' ? col : 'none'} stroke={col} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round">
       <Path d={d} />
     </Svg>
   );

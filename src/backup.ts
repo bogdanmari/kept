@@ -12,7 +12,7 @@ import { invalidateTypes } from './types';
  * Пути к файлам внутри JSON хранятся с меткой {{DOC}} вместо папки приложения,
  * чтобы при импорте подставить новую папку.
  */
-const TABLES = ['card_types', 'originals', 'ai_results', 'cards', 'enrichments', 'corrections', 'reminders'] as const;
+const TABLES = ['card_types', 'fields', 'originals', 'ai_results', 'cards', 'enrichments', 'corrections', 'reminders'] as const;
 const IMPORT_TABLES = TABLES.filter((t) => t !== 'reminders');
 const DOC_MARK = '{{DOC}}';
 

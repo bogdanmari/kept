@@ -1,111 +1,33 @@
-import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { useEffect, useState } from 'react';
-import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Alert, Animated, Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Text, TextInput } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { addCorrection, aiHistory, archiveCard, correctedFields, getCard, relatedCards, setEnrichment, assembleCard, type Card } from '../cards';
-import { notifyChange } from '../db';
+import { addCorrection, archiveCard, correctedFields, getCard, relatedCards, setEnrichment, assembleCard, type Card } from '../cards';
+import { db, notifyChange } from '../db';
 import { errorMessage, log } from '../db/log';
 import { CardRow, confirmDelete, Thumb } from '../components/CardRow';
 import { Icon, typeIconName } from '../components/Icon';
 import { TagEditor } from '../components/TagEditor';
 import { MiniMap } from '../components/MiniMap';
-import { Button, Chip, Header, IconButton, SectionTitle } from '../components/ui';
+import { FieldEditor, FieldValue } from '../components/Fields';
+import { Button, ChatFab, Header, IconButton, SectionTitle } from '../components/ui';
 import { useLive } from '../hooks';
-import { formatDate, formatDateTime, hasTime, parseLocal, toLocalDate, toLocalDateTime } from '../lib/dates';
+import { fullDate, isEmptyValue, relativeDay } from '../fields';
+import { formatDateTime, hasTime, parseLocal, toLocalDate, toLocalDateTime } from '../lib/dates';
+import { pickDateTime } from '../lib/pickDate';
 import { useNav } from '../nav';
 import { getOriginal } from '../originals';
-import { enrich, retryCard } from '../pipeline';
-import { addReminder, cancelAllFor, remindersFor, removeReminder, syncAutoReminders } from '../reminders';
+import { enrich } from '../pipeline';
+import { cancelAllFor, remindersFor, removeReminder, syncAutoReminders } from '../reminders';
 import { typeMeta, useColors } from '../theme';
-import { addTypeField, allTypes, removeTypeField, renameTypeField, type TypeField } from '../types';
+import { addTypeField, allTypes, typeFields } from '../types';
 import { useToast } from '../toast';
 import { openRoute } from '../lib/route';
 import { setOpenCard } from '../notify';
 
-function pickDateTime(initial: Date, withTime: boolean, onPick: (d: Date, withTime: boolean) => void) {
-  if (Platform.OS !== 'android') return;
-  DateTimePickerAndroid.open({
-    value: initial,
-    mode: 'date',
-    onChange: (ev, date) => {
-      if (ev.type !== 'set' || !date) return;
-      DateTimePickerAndroid.open({
-        value: withTime ? initial : new Date(date.getFullYear(), date.getMonth(), date.getDate(), 19, 0),
-        mode: 'time',
-        is24Hour: true,
-        onChange: (ev2, time) => {
-          if (ev2.type === 'set' && time) {
-            onPick(new Date(date.getFullYear(), date.getMonth(), date.getDate(), time.getHours(), time.getMinutes()), true);
-          } else {
-            onPick(date, false);
-          }
-        },
-      });
-    },
-  });
-}
-void DateTimePicker;
-
-function Field({
-  label,
-  value,
-  field,
-  card,
-  corrected,
-  multiline,
-  keyboard,
-  placeholder,
-}: {
-  label: string;
-  value: string | number | null | undefined;
-  field: string;
-  card: Card;
-  corrected: Set<string>;
-  multiline?: boolean;
-  keyboard?: 'numeric';
-  placeholder?: string;
-}) {
-  const c = useColors();
-  const initial = value === null || value === undefined ? '' : String(value);
-  const [text, setText] = useState(initial);
-  const [focused, setFocused] = useState(false);
-  const shown = focused ? text : initial;
-  return (
-    <View style={styles.field}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Text style={[styles.label, { color: c.textDim }]}>{label}</Text>
-        {corrected.has(field) ? <View style={[styles.dot, { backgroundColor: c.lime, borderWidth: 1.5, borderColor: c.text }]} /> : null}
-      </View>
-      <TextInput
-        value={shown}
-        onFocus={() => {
-          setText(initial);
-          setFocused(true);
-        }}
-        onChangeText={setText}
-        onBlur={() => {
-          setFocused(false);
-          if (text.trim() !== initial.trim()) {
-            const v =
-              field === 'tags'
-                ? text.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 5)
-                : keyboard === 'numeric'
-                  ? text.trim() && isFinite(Number(text.trim())) ? Number(text.trim()) : null
-                  : text.trim() || null;
-            addCorrection(card.id, field, v);
-          }
-        }}
-        multiline={multiline}
-        keyboardType={keyboard === 'numeric' ? 'numeric' : 'default'}
-        placeholder={placeholder ?? '—'}
-        placeholderTextColor={c.textDim}
-        style={[styles.input, { color: c.text, borderColor: focused ? c.line : c.border }]}
-      />
-    </View>
-  );
-}
+const HERO = 260;
 
 function AudioOriginal({ uri, label }: { uri: string; label: string }) {
   const c = useColors();
@@ -120,7 +42,7 @@ function AudioOriginal({ uri, label }: { uri: string; label: string }) {
           player.play();
         }
       }}
-      style={[styles.audio, { backgroundColor: c.surface }]}
+      style={[styles.audio, { backgroundColor: c.bg }]}
     >
       <View style={[styles.play, { backgroundColor: c.text }]}>
         <Icon name={st.playing ? 'pause' : 'play'} size={16} color={c.bg} stroke={2.6} />
@@ -132,78 +54,73 @@ function AudioOriginal({ uri, label }: { uri: string; label: string }) {
   );
 }
 
-function TypeFieldsEditor({ typeId, onDone }: { typeId: string; onDone: () => void }) {
+/** Строка «подпись — значение» в режиме просмотра. */
+function Row({ label, children, mark }: { label: string; children: ReactNode; mark?: boolean }) {
   const c = useColors();
-  const t = allTypes().find((x) => x.id === typeId);
-  const [newLabel, setNewLabel] = useState('');
-  if (!t) return null;
   return (
-    <View style={[styles.banner, { backgroundColor: c.surface }]}>
-      <Text style={{ color: c.text, fontWeight: '700' }}>Поля типа «{t.label}»</Text>
-      <Text style={{ color: c.textDim, fontSize: 12, marginBottom: 8 }}>Изменения применятся ко всем карточкам этого типа. Значения у каждой карточки свои.</Text>
-      {t.fields.map((f) => (
-        <View key={f.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-          <TextInput
-            defaultValue={f.label}
-            onEndEditing={(e) => {
-              const v = e.nativeEvent.text.trim();
-              if (v && v !== f.label) renameTypeField(t.id, f.key, v);
-            }}
-            style={[styles.input, { flex: 1, color: c.text, borderColor: c.border, minHeight: 40, paddingVertical: 6 }]}
-          />
-          <IconButton label="✕" size={16} onPress={() => removeTypeField(t.id, f.key)} />
-        </View>
-      ))}
-      <View style={{ flexDirection: 'row', gap: 6 }}>
-        <TextInput
-          value={newLabel}
-          onChangeText={setNewLabel}
-          placeholder="Новое поле, например «Цена»"
-          placeholderTextColor={c.textDim}
-          style={[styles.input, { flex: 1, color: c.text, borderColor: c.border, minHeight: 40, paddingVertical: 6 }]}
-        />
-        <Button
-          title="+"
-          kind="secondary"
-          onPress={() => {
-            if (newLabel.trim()) addTypeField(t.id, newLabel.trim());
-            setNewLabel('');
-          }}
-        />
+    <View style={[styles.row, { borderBottomColor: c.border }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <Text style={[styles.label, { color: c.textDim }]}>{label}</Text>
+        {mark ? <View style={[styles.dot, { backgroundColor: c.lime, borderColor: c.text }]} /> : null}
       </View>
-      <Button title="Готово" kind="ghost" onPress={onDone} style={{ marginTop: 4 }} />
+      {children}
     </View>
   );
 }
 
-function TypeFieldInput({ f, card, corrected }: { f: TypeField; card: Card; corrected: Set<string> }) {
+/** Поле ввода в режиме правки: пишет правку, когда уходишь из поля. */
+function EditText({ label, value, onSave, multiline, big }: { label?: string; value: string | null | undefined; onSave: (v: string | null) => void; multiline?: boolean; big?: boolean }) {
   const c = useColors();
-  const v = card.props[f.key];
-  if (f.kind === 'enum' && f.options) {
-    return (
-      <View style={styles.field}>
-        <Text style={[styles.label, { color: c.textDim }]}>{f.label}</Text>
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          {f.options.map((o) => (
-            <Chip key={o.value} label={o.label} active={v === o.value} onPress={() => addCorrection(card.id, `props.${f.key}`, v === o.value ? null : o.value)} />
-          ))}
-          {corrected.has(`props.${f.key}`) ? <View style={[styles.dot, { backgroundColor: c.lime, borderWidth: 1.5, borderColor: c.text, alignSelf: 'center' }]} /> : null}
-        </View>
-      </View>
-    );
-  }
+  const initial = value ?? '';
+  const [text, setText] = useState(initial);
+  const [focused, setFocused] = useState(false);
   return (
-    <Field
-      key={`${f.key}${String(v)}`}
-      label={f.label}
-      value={v as string | number | null | undefined}
-      field={`props.${f.key}`}
-      card={card}
-      corrected={corrected}
-      multiline={f.kind === 'longtext'}
-      keyboard={f.kind === 'number' ? 'numeric' : undefined}
-    />
+    <View style={{ marginTop: label ? 14 : 0 }}>
+      {label ? <Text style={[styles.label, { color: c.textDim }]}>{label}</Text> : null}
+      <TextInput
+        value={focused ? text : initial}
+        onFocus={() => {
+          setText(initial);
+          setFocused(true);
+        }}
+        onChangeText={setText}
+        onBlur={() => {
+          setFocused(false);
+          if (text.trim() !== initial.trim()) onSave(text.trim() || null);
+        }}
+        multiline={multiline}
+        placeholder="—"
+        placeholderTextColor={c.textDim}
+        style={[big ? styles.h1Input : styles.input, { color: c.text, borderColor: focused ? c.line : c.border }]}
+      />
+    </View>
   );
+}
+
+function Switch({ label, sub, on, onPress, icon }: { label: string; sub?: string; on: boolean; onPress: () => void; icon: 'star' | 'eyeoff' }) {
+  const c = useColors();
+  return (
+    <Pressable onPress={onPress} style={[styles.switchRow, { borderBottomColor: c.border }]}>
+      <Icon name={icon} size={19} color={c.text} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: c.text, fontSize: 16, fontWeight: '600' }}>{label}</Text>
+        {sub ? <Text style={{ color: c.textDim, fontSize: 13 }}>{sub}</Text> : null}
+      </View>
+      <View style={[styles.track, { backgroundColor: on ? c.lime : c.surfaceAlt, borderColor: on ? c.text : c.surfaceAlt }]}>
+        <View style={[styles.knob, { backgroundColor: on ? c.text : c.bg, alignSelf: on ? 'flex-end' : 'flex-start' }]} />
+      </View>
+    </Pressable>
+  );
+}
+
+/** Сообщение чата, из которого появилась карточка (или её соседи по тому же сохранению). */
+function chatMessageFor(card: Card): string | null {
+  const ids = db().getAllSync<{ id: string }>('SELECT id FROM cards WHERE original_id = ?', card.original_id).map((r) => r.id);
+  for (const id of ids) {
+    const m = db().getFirstSync<{ id: string }>('SELECT id FROM chat WHERE card_ids LIKE ? ORDER BY created_at DESC LIMIT 1', `%"${id}"%`);
+    if (m) return m.id;
+  }
+  return null;
 }
 
 export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: boolean; onClose?: () => void }) {
@@ -215,15 +132,37 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
   const corrected = useLive(() => correctedFields(id), [id]) ?? new Set<string>();
   const reminders = useLive(() => remindersFor(id), [id]) ?? [];
   const related = useLive(() => (card ? relatedCards(card) : []), [id, card?.updated_at]) ?? [];
-  const [showTech, setShowTech] = useState(false);
+  const [edit, setEdit] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [editType, setEditType] = useState(false);
-  const [showPlace, setShowPlace] = useState(false);
+  const [newField, setNewField] = useState('');
+  const [showOriginal, setShowOriginal] = useState(false);
   const close = onClose ?? nav.pop;
+  const scrollY = useRef(0);
+  const pull = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     setOpenCard(id);
     return () => setOpenCard(null);
   }, [id]);
+
+  const img = card && typeof card.props.image === 'string' ? card.props.image : null;
+  const openPhoto = () => nav.push({ name: 'photo', cardId: id });
+
+  // Потянул обложку вниз, когда карточка в самом верху, — открывается фото на весь экран
+  const pan = Gesture.Pan()
+    .runOnJS(true)
+    .activeOffsetY(12)
+    .failOffsetX([-24, 24])
+    .onUpdate((e) => {
+      if (img && scrollY.current <= 0 && e.translationY > 0) pull.setValue(e.translationY);
+    })
+    .onEnd((e) => {
+      if (img && scrollY.current <= 0 && e.translationY > 110) openPhoto();
+      Animated.spring(pull, { toValue: 0, useNativeDriver: false, bounciness: 4 }).start();
+    })
+    .onFinalize(() => {
+      Animated.spring(pull, { toValue: 0, useNativeDriver: false, bounciness: 4 }).start();
+    });
+  const gesture = Gesture.Simultaneous(pan, Gesture.Native());
 
   if (!card) {
     return (
@@ -235,17 +174,14 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
   }
   const o = getOriginal(card.original_id);
   const m = typeMeta(card.type);
+  const fields = typeFields(m);
   const types = allTypes();
-  const hasPlaceData = card.lat !== null || !!card.place_name || !!card.address || !!card.props.city;
-  const placeOpen = m.hasPlace || hasPlaceData || showPlace;
+  const placeData = card.lat !== null || !!card.place_name || !!card.address || !!card.props.city;
+  const filled = fields.filter((f) => !isEmptyValue(card.props[f.key]));
+  const expired = !!card.expires_at && !card.archived_at && card.expires_at.slice(0, 10) < toLocalDate(new Date());
+  const chatCtx = { label: `${m.label} · ${card.title ?? 'без названия'}`, cardIds: [card.id] };
 
-  const setDate = () => {
-    const cur = parseLocal(card.date_start) ?? new Date();
-    pickDateTime(cur, hasTime(card.date_start), (d, withTime) => {
-      addCorrection(card.id, 'date_start', withTime ? toLocalDateTime(d) : toLocalDate(d));
-      void syncAutoReminders(card.id);
-    });
-  };
+  const setFav = () => addCorrection(card.id, 'favorite', !card.favorite);
 
   const findAgain = async () => {
     setBusy(true);
@@ -278,7 +214,316 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
     }
   };
 
-  const img = typeof card.props.image === 'string' ? card.props.image : null;
+  const openOriginal = () => {
+    const msg = chatMessageFor(card);
+    if (msg) nav.push({ name: 'chat', focusId: msg });
+    else setShowOriginal((v) => !v);
+  };
+
+  const heroH = pull.interpolate({ inputRange: [0, 320], outputRange: [HERO, HERO + 170], extrapolate: 'clamp' });
+  const hintOpacity = pull.interpolate({ inputRange: [60, 110], outputRange: [0, 1], extrapolate: 'clamp' });
+
+  const body = (
+    <ScrollView
+      contentContainerStyle={{ paddingBottom: insets.bottom + 110 }}
+      keyboardShouldPersistTaps="handled"
+      scrollEventThrottle={16}
+      onScroll={(e) => {
+        scrollY.current = e.nativeEvent.contentOffset.y;
+      }}
+    >
+      {img ? (
+        <Pressable onPress={openPhoto}>
+          <Animated.View style={{ height: heroH, overflow: 'hidden' }}>
+            <Image source={{ uri: img }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            <Animated.View style={[styles.pullHint, { opacity: hintOpacity }]}>
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Отпусти — откроется фото</Text>
+            </Animated.View>
+          </Animated.View>
+        </Pressable>
+      ) : null}
+      <View style={{ paddingHorizontal: 22, paddingTop: 16 }}>
+        {!img && edit ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            <Thumb card={card} size={56} />
+            <Button title="+ Фото" kind="secondary" onPress={openPhoto} />
+          </View>
+        ) : null}
+
+        {/* Категория: в просмотре одна, в правке весь список */}
+        {edit ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            {types.map((t) => (
+              <Pressable
+                key={t.id}
+                onPress={() => t.id !== card.type && addCorrection(card.id, 'type', t.id)}
+                style={[styles.typeChip, { borderColor: card.type === t.id ? c.text : c.border, backgroundColor: card.type === t.id ? c.text : 'transparent' }]}
+              >
+                <Icon name={typeIconName(t)} size={14} color={card.type === t.id ? c.bg : c.text} />
+                <Text style={{ color: card.type === t.id ? c.bg : c.text, fontWeight: '600', fontSize: 13 }}>{t.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Icon name={typeIconName(m)} size={15} color={c.textDim} />
+            <Text style={{ color: c.textDim, fontWeight: '700', fontSize: 13 }}>{m.label}</Text>
+            {card.hidden ? (
+              <View style={[styles.flag, { backgroundColor: c.surface }]}>
+                <Icon name="eyeoff" size={12} color={c.textDim} />
+                <Text style={{ color: c.textDim, fontSize: 12, fontWeight: '700' }}>скрытая</Text>
+              </View>
+            ) : null}
+          </View>
+        )}
+
+        {edit ? (
+          <>
+            <EditText value={card.title} big onSave={(v) => addCorrection(card.id, 'title', v)} />
+            <EditText label="Коротко" value={card.summary} multiline onSave={(v) => addCorrection(card.id, 'summary', v)} />
+          </>
+        ) : (
+          <>
+            <Text style={[styles.h1, { color: c.text }]}>{card.title || 'Без названия'}</Text>
+            {card.summary ? <Text style={{ color: c.textDim, fontSize: 16, lineHeight: 22 }}>{card.summary}</Text> : null}
+          </>
+        )}
+
+        {Array.isArray(card.props.instructions) && card.props.instructions.length && !edit ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+            <View style={[styles.dot, { backgroundColor: c.lime, borderColor: c.text, width: 10, height: 10, borderRadius: 5 }]} />
+            <Text style={{ color: c.text, fontSize: 13, fontWeight: '600', flex: 1 }}>{(card.props.instructions as string[]).join(' · ')}</Text>
+          </View>
+        ) : null}
+        {card.archived_at ? <Text style={{ color: c.textDim, marginTop: 8, fontWeight: '600' }}>В архиве с {formatDateTime(card.archived_at)}</Text> : null}
+
+        {expired ? (
+          <View style={[styles.banner, { backgroundColor: c.surface }]}>
+            <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>Срок прошёл {relativeDay(card.expires_at!)}. Убрать в архив?</Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+              <Button title="В архив" onPress={toggleArchive} style={{ flex: 1 }} />
+              <Button title="Оставить" kind="secondary" onPress={() => addCorrection(card.id, 'expires_at', null)} style={{ flex: 1 }} />
+            </View>
+          </View>
+        ) : null}
+
+        {card.state === 'pending' ? (
+          <View style={[styles.banner, { backgroundColor: c.surface }]}>
+            <Text style={{ color: c.text }}>Kept разбирает запись…{card.error ? `\nПоследняя ошибка: ${card.error}` : ''}</Text>
+          </View>
+        ) : null}
+        {card.state === 'error' ? (
+          <View style={[styles.banner, { backgroundColor: c.surface }]}>
+            <Text style={{ color: c.danger, marginBottom: 8 }}>{card.error}</Text>
+            <Button title="Попросить Kept разобрать заново" onPress={() => nav.push({ name: 'chat', context: { ...chatCtx, hint: 'Что не так с карточкой?' } })} />
+          </View>
+        ) : null}
+        {typeof card.props.clarify === 'string' && card.state === 'ready' && !edit ? (
+          <View style={[styles.banner, { backgroundColor: c.surface }]}>
+            <Text style={{ color: c.text, fontWeight: '600' }}>{card.props.clarify}</Text>
+            <Text style={{ color: c.textDim, fontSize: 12, marginTop: 4 }}>Ответь в чате или поправь через карандаш.</Text>
+          </View>
+        ) : null}
+
+        {edit ? (
+          <>
+            <SectionTitle flush>Когда и с кем</SectionTitle>
+            <Text style={[styles.label, { color: c.textDim, marginTop: 6 }]}>Дата</Text>
+            <FieldEditor
+              f={{ dtype: 'date', label: 'Дата' }}
+              value={card.date_start}
+              onChange={(v) => {
+                addCorrection(card.id, 'date_start', v);
+                void syncAutoReminders(card.id);
+              }}
+            />
+            {card.date_start || card.date_end ? (
+              <>
+                <Text style={[styles.label, { color: c.textDim, marginTop: 14 }]}>До</Text>
+                <FieldEditor f={{ dtype: 'date', label: 'До' }} value={card.date_end} onChange={(v) => addCorrection(card.id, 'date_end', v)} />
+              </>
+            ) : null}
+            <EditText label="С кем" value={card.with_whom} onSave={(v) => addCorrection(card.id, 'with_whom', v)} />
+
+            <SectionTitle flush>Место</SectionTitle>
+            <EditText label="Название места" value={card.place_name} onSave={(v) => addCorrection(card.id, 'place_name', v)} />
+            <EditText label="Адрес" value={card.address} onSave={(v) => addCorrection(card.id, 'address', v)} />
+            <EditText label="Город" value={card.props.city as string | undefined} onSave={(v) => addCorrection(card.id, 'props.city', v)} />
+            <Button title="📍 Указать на карте" kind="secondary" style={{ marginTop: 10 }} onPress={() => nav.push({ name: 'pickLocation', cardId: card.id })} />
+            {placeData || card.entity_ref ? <Button title={busy ? 'Ищу…' : 'Не тот объект? Найти заново'} kind="ghost" loading={busy} onPress={findAgain} /> : null}
+
+            <SectionTitle flush>Поля «{m.label}»</SectionTitle>
+            {fields.map((f) => (
+              <View key={f.key} style={{ marginTop: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                  <Text style={[styles.label, { color: c.textDim }]}>{f.label}</Text>
+                  {corrected.has(`props.${f.key}`) ? <View style={[styles.dot, { backgroundColor: c.lime, borderColor: c.text }]} /> : null}
+                </View>
+                <FieldEditor f={f} value={card.props[f.key]} onChange={(v) => addCorrection(card.id, `props.${f.key}`, v)} />
+              </View>
+            ))}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14 }}>
+              <TextInput
+                value={newField}
+                onChangeText={setNewField}
+                placeholder="Новое поле, например «Цена»"
+                placeholderTextColor={c.textDim}
+                style={[styles.input, { flex: 1, color: c.text, borderColor: c.border }]}
+              />
+              <IconButton
+                icon="plus"
+                onPress={() => {
+                  if (newField.trim()) addTypeField(m.id, newField.trim());
+                  setNewField('');
+                }}
+              />
+            </View>
+            <Text style={{ color: c.textDim, fontSize: 12, marginTop: 4 }}>Новое поле появится у всех карточек «{m.plural}».</Text>
+
+            <TagEditor tags={card.tags} corrected={corrected.has('tags')} onChange={(t) => addCorrection(card.id, 'tags', t)} />
+
+            <SectionTitle flush>Ещё</SectionTitle>
+            <Switch icon="star" label="В избранном" on={!!card.favorite} onPress={setFav} />
+            <Switch icon="eyeoff" label="Скрытая" sub="Не видна в Ленте, недавних и поиске" on={!!card.hidden} onPress={() => addCorrection(card.id, 'hidden', !card.hidden)} />
+            <Text style={[styles.label, { color: c.textDim, marginTop: 14 }]}>Актуально до</Text>
+            <FieldEditor f={{ dtype: 'date', label: 'Актуально до' }} value={card.expires_at} onChange={(v) => addCorrection(card.id, 'expires_at', typeof v === 'string' ? v.slice(0, 10) : null)} />
+          </>
+        ) : (
+          <View style={{ marginTop: 10 }}>
+            {card.date_start ? (
+              <Row label="Когда" mark={corrected.has('date_start')}>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                  <Text style={[styles.big, { color: c.text }]}>{relativeDay(card.date_start)}</Text>
+                  <Text style={{ color: c.textDim, fontSize: 14 }}>
+                    {fullDate(card.date_start)}
+                    {card.date_end ? ` — ${fullDate(card.date_end)}` : ''}
+                  </Text>
+                </View>
+              </Row>
+            ) : null}
+            {card.with_whom ? (
+              <Row label="С кем" mark={corrected.has('with_whom')}>
+                <FieldValue f={{ dtype: 'person', label: 'С кем' }} value={card.with_whom} />
+              </Row>
+            ) : null}
+            {placeData ? (
+              <Row label="Где">
+                {card.place_name ? <Text style={{ color: c.text, fontSize: 17, fontWeight: '700' }}>{card.place_name}</Text> : null}
+                {card.address || card.props.city ? <Text style={{ color: c.textDim, fontSize: 15, marginTop: 2 }}>{[card.address, card.props.city].filter(Boolean).join(', ')}</Text> : null}
+                {card.lat !== null && card.lon !== null ? (
+                  <View style={{ marginTop: 10 }}>
+                    <MiniMap lat={card.lat} lon={card.lon} color={c.text} />
+                    <Button title="🧭 Маршрут" kind="ghost" style={{ marginTop: 4 }} onPress={() => openRoute(card.lat!, card.lon!)} />
+                  </View>
+                ) : null}
+              </Row>
+            ) : null}
+            {filled.map((f) => (
+              <Row key={f.key} label={f.label} mark={corrected.has(`props.${f.key}`)}>
+                <FieldValue f={f} value={card.props[f.key]} onChange={(v) => addCorrection(card.id, `props.${f.key}`, v)} />
+              </Row>
+            ))}
+            {card.expires_at && !expired ? (
+              <Row label="Актуально до">
+                <FieldValue f={{ dtype: 'date', label: 'Актуально до' }} value={card.expires_at} />
+              </Row>
+            ) : null}
+            {card.tags.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>
+                {card.tags.map((t) => (
+                  <View key={t} style={[styles.tag, { backgroundColor: c.surface }]}>
+                    <Text style={{ color: c.text, fontWeight: '600', fontSize: 14 }}>#{t}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        )}
+
+        {typeof card.props.about === 'string' && !edit ? (
+          <>
+            <SectionTitle flush>Об этом</SectionTitle>
+            <Text style={{ color: c.text, lineHeight: 21, fontSize: 15 }}>{card.props.about}</Text>
+            {typeof card.props.wiki_url === 'string' ? (
+              <Text style={{ color: c.text, fontWeight: '700', textDecorationLine: 'underline', marginTop: 6 }} onPress={() => Linking.openURL(card.props.wiki_url as string)}>
+                Открыть в Википедии
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+
+        {reminders.length ? (
+          <>
+            <SectionTitle flush>Напоминания</SectionTitle>
+            {reminders.map((r) => {
+              const past = new Date(r.fire_at) < new Date();
+              return (
+                <View key={r.id} style={[styles.reminder, { borderColor: c.border }]}>
+                  <Icon name="bell" size={17} color={past ? c.textDim : c.text} />
+                  <Text style={{ color: past ? c.textDim : c.text, flex: 1, fontSize: 15 }}>
+                    {formatDateTime(r.fire_at)} {r.auto ? '· само' : ''}
+                  </Text>
+                  <IconButton icon="close" size={16} onPress={() => removeReminder(r.id)} />
+                </View>
+              );
+            })}
+          </>
+        ) : null}
+
+        {related.length && !edit ? (
+          <>
+            <SectionTitle flush>Связанное</SectionTitle>
+            {related.map((r) => (
+              <View key={r.card.id}>
+                <Text style={{ color: c.textDim, fontSize: 12, fontWeight: '600', marginTop: 6 }}>{r.reason}</Text>
+                <View style={{ marginHorizontal: -22 }}>
+                  <CardRow card={r.card} swipe={false} onPress={() => nav.push({ name: 'card', id: r.card.id })} />
+                </View>
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        {/* Оригинал: нажатие открывает его сообщение в чате */}
+        {o ? (
+          <Pressable onPress={openOriginal} style={({ pressed }) => [styles.original, { backgroundColor: c.surface, opacity: pressed ? 0.7 : 1 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name={o.kind === 'photo' ? 'image' : o.kind === 'audio' ? 'mic' : o.url ? 'link' : 'note'} size={18} color={c.text} />
+              <Text style={{ flex: 1, color: c.text, fontWeight: '700', fontSize: 15 }}>Оригинал</Text>
+              <Text style={{ color: c.textDim, fontSize: 13 }}>{formatDateTime(o.captured_at)}</Text>
+              <Icon name="chevron" size={16} color={c.textDim} />
+            </View>
+            <Text style={{ color: c.textDim, fontSize: 14, marginTop: 6 }} numberOfLines={showOriginal ? undefined : 2}>
+              {o.note || o.text || (typeof card.props.transcript === 'string' ? `«${card.props.transcript}»` : null) || (typeof card.props.link_title === 'string' ? card.props.link_title : o.url) || (o.kind === 'photo' ? 'Фото' : 'Голосовое')}
+            </Text>
+            {showOriginal ? (
+              <View style={{ marginTop: 8, gap: 8 }}>
+                {o.url ? (
+                  <Text style={{ color: c.text, fontWeight: '600', textDecorationLine: 'underline' }} onPress={() => Linking.openURL(o.url!)} numberOfLines={2}>
+                    {o.url}
+                  </Text>
+                ) : null}
+                {o.kind === 'photo' && o.file_path && o.file_path !== img ? <Image source={{ uri: o.file_path }} style={styles.origImg} resizeMode="contain" /> : null}
+                {o.kind === 'audio' && o.file_path ? <AudioOriginal uri={o.file_path} label="Голосовое" /> : null}
+                {o.note_audio_path ? <AudioOriginal uri={o.note_audio_path} label="Фраза голосом" /> : null}
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
+
+        <View style={{ gap: 8, marginTop: 22 }}>
+          <Button
+            title="Переработать с ИИ"
+            icon="spark"
+            kind="secondary"
+            onPress={() => nav.push({ name: 'chat', context: { ...chatCtx, hint: 'Что поправить в карточке?' } })}
+          />
+          <Button title={card.archived_at ? 'Вернуть из архива' : 'В архив'} icon={card.archived_at ? 'undo' : 'archive'} kind="secondary" onPress={toggleArchive} />
+          <Button title="Удалить карточку" icon="trash" kind="danger" onPress={() => confirmDelete(card, close)} />
+        </View>
+      </View>
+    </ScrollView>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: embedded ? c.surface : c.bg }}>
@@ -286,249 +531,75 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 22, paddingRight: 8, gap: 6 }}>
           <Icon name={typeIconName(m)} size={15} color={c.textDim} />
           <Text style={{ flex: 1, color: c.textDim, fontWeight: '700', fontSize: 13 }}>{m.label}</Text>
-          <IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />
-          <IconButton label="✕" onPress={close} />
+          <IconButton icon={edit ? 'check' : 'edit'} onPress={() => setEdit(!edit)} />
+          <IconButton icon="close" onPress={close} />
         </View>
       ) : (
         <Header
           title=""
-          left={<IconButton label="←" onPress={close} />}
+          left={<IconButton icon="back" onPress={edit ? () => setEdit(false) : close} />}
           right={
             <>
-              <IconButton icon="chat" size={20} onPress={() => nav.push({ name: 'chat', context: { label: `${m.label} · ${card.title ?? 'без названия'}`, cardIds: [card.id] } })} />
-              <IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />
+              <Pressable onPress={setFav} hitSlop={8} style={styles.headBtn}>
+                <StarIcon on={!!card.favorite} />
+              </Pressable>
+              {edit ? (
+                <Pressable onPress={() => setEdit(false)} style={[styles.done, { backgroundColor: c.text }]}>
+                  <Text style={{ color: c.bg, fontWeight: '700' }}>Готово</Text>
+                </Pressable>
+              ) : (
+                <IconButton icon="edit" onPress={() => setEdit(true)} />
+              )}
             </>
           }
         />
       )}
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
-        {img ? (
-          <Pressable onPress={() => nav.push({ name: 'photo', cardId: card.id })}>
-            <Image source={{ uri: img }} style={styles.hero} resizeMode="cover" />
-          </Pressable>
-        ) : null}
-        <View style={{ paddingHorizontal: 22, paddingTop: 14 }}>
-          {!img ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Thumb card={card} size={56} />
-              <Chip label="Фото" icon="plus" onPress={() => nav.push({ name: 'photo', cardId: card.id })} />
-            </View>
-          ) : null}
-          {!embedded ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14 }}>
-              <Icon name={typeIconName(m)} size={15} color={c.textDim} />
-              <Text style={{ color: c.textDim, fontWeight: '700', fontSize: 13 }}>{m.label}</Text>
-            </View>
-          ) : null}
-          <Text style={[styles.h1, { color: c.text }]}>{card.title || 'Без названия'}</Text>
-          {card.summary ? <Text style={{ color: c.textDim, fontSize: 15 }}>{card.summary}</Text> : null}
-          {Array.isArray(card.props.instructions) && card.props.instructions.length ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
-              <View style={[styles.limeDot, { backgroundColor: c.lime, borderColor: c.text }]} />
-              <Text style={{ color: c.text, fontSize: 13, fontWeight: '600', flex: 1 }}>{(card.props.instructions as string[]).join(' · ')}</Text>
-            </View>
-          ) : null}
-          {card.archived_at ? <Text style={{ color: c.textDim, marginTop: 6, fontWeight: '600' }}>В архиве с {formatDateTime(card.archived_at)}</Text> : null}
-
-          {card.state === 'pending' ? (
-            <View style={[styles.banner, { backgroundColor: c.surface }]}>
-              <Text style={{ color: c.text }}>ИИ разбирает запись…{card.error ? `\nПоследняя ошибка: ${card.error}` : ''}</Text>
-              {card.error ? <Button title="↻ Повторить сейчас" kind="secondary" style={{ marginTop: 8 }} onPress={() => retryCard(card.id)} /> : null}
-            </View>
-          ) : null}
-          {card.state === 'error' ? (
-            <View style={[styles.banner, { backgroundColor: c.surface }]}>
-              <Text style={{ color: c.danger, marginBottom: 8 }}>{card.error}</Text>
-              <Button title="↻ Повторить" onPress={() => retryCard(card.id)} />
-            </View>
-          ) : null}
-          {typeof card.props.clarify === 'string' && card.state === 'ready' ? (
-            <View style={[styles.banner, { backgroundColor: c.surface }]}>
-              <Text style={{ color: c.text, fontWeight: '600' }}>{card.props.clarify}</Text>
-              <Text style={{ color: c.textDim, fontSize: 12, marginTop: 4 }}>Поправь поля ниже, если ИИ ошибся.</Text>
-            </View>
-          ) : null}
-
-          <SectionTitle flush>Тип</SectionTitle>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {types.map((t) => (
-              <Chip key={t.id} icon={typeIconName(t)} label={t.label} active={card.type === t.id} onPress={() => t.id !== card.type && addCorrection(card.id, 'type', t.id)} />
-            ))}
-            {corrected.has('type') ? <View style={[styles.dot, { backgroundColor: c.lime, borderWidth: 1.5, borderColor: c.text, alignSelf: 'center' }]} /> : null}
-          </View>
-
-          <Field key={`title${card.title}`} label="Название" value={card.title} field="title" card={card} corrected={corrected} />
-          <Field key={`sum${card.summary}`} label="Коротко" value={card.summary} field="summary" card={card} corrected={corrected} multiline />
-
-          <View style={styles.field}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={[styles.label, { color: c.textDim }]}>Дата</Text>
-              {corrected.has('date_start') ? <View style={[styles.dot, { backgroundColor: c.lime, borderWidth: 1.5, borderColor: c.text }]} /> : null}
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable onPress={setDate} style={[styles.input, { flex: 1, borderColor: c.border, justifyContent: 'center' }]}>
-                <Text style={{ color: card.date_start ? c.text : c.textDim, fontSize: 16 }}>{card.date_start ? formatDate(card.date_start) : 'Выбрать дату'}</Text>
-              </Pressable>
-              {card.date_start ? (
-                <IconButton
-                  icon="close"
-                  onPress={() => {
-                    addCorrection(card.id, 'date_start', null);
-                    void syncAutoReminders(card.id);
-                  }}
-                />
-              ) : null}
-            </View>
-          </View>
-
-          <Field key={`w${card.with_whom}`} label="С кем" value={card.with_whom} field="with_whom" card={card} corrected={corrected} />
-
-          {placeOpen ? (
-            <>
-              <SectionTitle flush>Место</SectionTitle>
-              <Field key={`pn${card.place_name}`} label="Название места" value={card.place_name} field="place_name" card={card} corrected={corrected} />
-              <Field key={`ad${card.address}`} label="Адрес" value={card.address} field="address" card={card} corrected={corrected} />
-              <Field key={`ci${card.props.city}`} label="Город" value={card.props.city as string} field="props.city" card={card} corrected={corrected} />
-              <Button title="📍 Указать на карте" kind="secondary" style={{ marginTop: 10 }} onPress={() => nav.push({ name: 'pickLocation', cardId: card.id })} />
-              {card.lat !== null && card.lon !== null ? (
-                <View style={{ marginTop: 10 }}>
-                  <MiniMap lat={card.lat} lon={card.lon} color={c.text} />
-                  <Button title="🧭 Маршрут в Google Maps" kind="ghost" style={{ marginTop: 4 }} onPress={() => openRoute(card.lat!, card.lon!)} />
-                </View>
-              ) : (
-                <Text style={{ color: c.textDim, marginTop: 8 }}>Точка на карте не найдена. Укажи её вручную или уточни адрес.</Text>
-              )}
-            </>
-          ) : (
-            <Button title="+ Добавить место" kind="ghost" style={{ marginTop: 8 }} onPress={() => setShowPlace(true)} />
-          )}
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 18 }}>
-            <Text style={[styles.sectionInline, { color: c.textDim, flex: 1 }]}>Поля типа «{m.label}»</Text>
-            <Pressable onPress={() => setEditType(!editType)} hitSlop={8}>
-              <Text style={{ color: c.text, fontWeight: '700' }}>{editType ? 'Закрыть' : 'Изменить поля'}</Text>
-            </Pressable>
-          </View>
-          {editType ? <TypeFieldsEditor typeId={m.id} onDone={() => setEditType(false)} /> : null}
-          {m.fields.map((f) => (
-            <TypeFieldInput key={f.key} f={f} card={card} corrected={corrected} />
-          ))}
-          {!m.fields.length && !editType ? <Text style={{ color: c.textDim, marginTop: 6 }}>Своих полей нет.</Text> : null}
-
-          <TagEditor tags={card.tags} corrected={corrected.has('tags')} onChange={(t) => addCorrection(card.id, 'tags', t)} />
-
-          {typeof card.props.about === 'string' ? (
-            <>
-              <SectionTitle flush>Об объекте</SectionTitle>
-              <Text style={{ color: c.text, lineHeight: 20 }}>{card.props.about}</Text>
-              {typeof card.props.wiki_url === 'string' ? (
-                <Text style={{ color: c.text, fontWeight: '700', textDecorationLine: 'underline', marginTop: 6 }} onPress={() => Linking.openURL(card.props.wiki_url as string)}>
-                  Открыть в Википедии
-                </Text>
-              ) : null}
-            </>
-          ) : null}
-          {card.type === 'film' || card.type === 'book' || placeOpen ? (
-            <Button title={busy ? 'Ищу…' : 'Не тот объект? Найти заново'} kind="ghost" loading={busy} onPress={findAgain} style={{ marginTop: 6 }} />
-          ) : null}
-
-          <SectionTitle flush>Напоминания</SectionTitle>
-          {reminders.map((r) => (
-            <View key={r.id} style={[styles.reminder, { borderColor: c.border }]}>
-              <Icon name="bell" size={17} color={new Date(r.fire_at) < new Date() ? c.textDim : c.text} />
-              <Text style={{ color: new Date(r.fire_at) < new Date() ? c.textDim : c.text, flex: 1, fontSize: 15 }}>
-                {formatDateTime(r.fire_at)} {r.auto ? '· авто' : ''}
-              </Text>
-              <IconButton label="✕" size={16} onPress={() => removeReminder(r.id)} />
-            </View>
-          ))}
-          <Button
-            title="+ Напомнить"
-            kind="secondary"
-            onPress={() => {
-              const base = new Date(Date.now() + 3600_000);
-              pickDateTime(base, true, (d) => {
-                void addReminder(card.id, d).then(() => toast({ text: `Напомню ${formatDateTime(d.toISOString())}` }));
-              });
-            }}
-          />
-
-          {related.length ? (
-            <>
-              <SectionTitle flush>Связанное</SectionTitle>
-              {related.map((r) => (
-                <View key={r.card.id}>
-                  <Text style={{ color: c.textDim, fontSize: 12, fontWeight: '600', marginTop: 6 }}>{r.reason}</Text>
-                  <View style={{ marginHorizontal: -22 }}>
-                    <CardRow card={r.card} swipe={false} onPress={() => nav.push({ name: 'card', id: r.card.id })} />
-                  </View>
-                </View>
-              ))}
-            </>
-          ) : null}
-
-          <SectionTitle flush>Оригинал</SectionTitle>
-          {o ? (
-            <View style={[styles.original, { backgroundColor: c.surface }]}>
-              <Text style={{ color: c.textDim, fontSize: 12, marginBottom: 6 }}>
-                Сохранено {formatDateTime(o.captured_at)}
-                {o.source_app ? ` · из ${o.source_app}` : ''}
-              </Text>
-              {o.url ? (
-                <Pressable onPress={() => Linking.openURL(o.url!)} style={{ flexDirection: 'row', gap: 8, marginBottom: 6 }}>
-                  <Icon name="link" size={17} />
-                  <Text style={{ color: c.text, fontWeight: '600', textDecorationLine: 'underline', flex: 1 }} numberOfLines={3}>
-                    {typeof card.props.link_title === 'string' ? card.props.link_title : o.url}
-                  </Text>
-                </Pressable>
-              ) : null}
-              {o.text ? <Text style={{ color: c.text, marginBottom: 6 }}>{o.text}</Text> : null}
-              {o.kind === 'photo' && o.file_path && o.file_path !== img ? <Image source={{ uri: o.file_path }} style={styles.origImg} resizeMode="contain" /> : null}
-              {o.kind === 'audio' && o.file_path ? <AudioOriginal uri={o.file_path} label="Голосовое" /> : null}
-              {typeof card.props.transcript === 'string' ? <Text style={{ color: c.textDim, fontStyle: 'italic', marginTop: 6 }}>«{card.props.transcript}»</Text> : null}
-              {o.note ? <Text style={{ color: c.text, marginTop: 6, fontWeight: '600' }}>«{o.note}»</Text> : null}
-              {o.note_audio_path ? (
-                <View style={{ marginTop: 6 }}>
-                  <AudioOriginal uri={o.note_audio_path} label="Фраза голосом" />
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            <Text style={{ color: c.danger }}>Оригинал не найден</Text>
-          )}
-
-          <View style={{ gap: 8, marginTop: 20 }}>
-            <Button title="Переобработать (ИИ)" icon="refresh" kind="secondary" onPress={() => retryCard(card.id)} />
-            <Button title={showTech ? 'Скрыть ответ ИИ' : 'Показать ответ ИИ'} kind="ghost" onPress={() => setShowTech(!showTech)} />
-            {showTech ? (
-              <Text selectable style={{ color: c.textDim, fontFamily: 'monospace', fontSize: 11 }}>
-                {aiHistory(card.original_id)
-                  .slice(0, 3)
-                  .map((h) => `${formatDateTime(h.created_at)} · ${h.model} · ${h.skill_id} v${h.skill_version}\n${JSON.stringify(JSON.parse(h.raw_json), null, 1)}`)
-                  .join('\n\n') || 'Ответов ИИ пока нет'}
-              </Text>
-            ) : null}
-            <Button title="Удалить карточку" icon="trash" kind="danger" onPress={() => confirmDelete(card, close)} />
-          </View>
-        </View>
-      </ScrollView>
+      {embedded ? body : <GestureDetector gesture={gesture}>{body}</GestureDetector>}
+      {embedded || edit ? null : <ChatFab bottom={insets.bottom} onPress={() => nav.push({ name: 'chat', context: chatCtx })} />}
     </View>
   );
 }
 
+function StarIcon({ on }: { on: boolean }) {
+  const c = useColors();
+  if (!on) return <Icon name="star" size={22} color={c.text} />;
+  return (
+    <View>
+      <Icon name="starfill" size={22} color={c.lime} stroke={0} />
+      <View style={StyleSheet.absoluteFill}>
+        <Icon name="star" size={22} color={c.text} />
+      </View>
+    </View>
+  );
+}
+
+void Alert;
+void hasTime;
+void parseLocal;
+void toLocalDateTime;
+void pickDateTime;
+
 const styles = StyleSheet.create({
-  hero: { width: '100%', height: 260 },
   h1: { fontSize: 34, fontWeight: '900', letterSpacing: -1.2, lineHeight: 38, marginTop: 6, marginBottom: 6 },
+  h1Input: { fontSize: 28, fontWeight: '900', letterSpacing: -1, borderBottomWidth: 1.5, paddingVertical: 6, marginTop: 2 },
+  big: { fontSize: 19, fontWeight: '800', letterSpacing: -0.4 },
   banner: { padding: 14, borderRadius: 18, marginTop: 14 },
-  field: { marginTop: 14 },
-  label: { fontSize: 12, fontWeight: '700', marginBottom: 2 },
-  sectionInline: { fontSize: 13, fontWeight: '700' },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  limeDot: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5 },
+  row: { paddingVertical: 14, borderBottomWidth: 1 },
+  label: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },
+  dot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5 },
+  flag: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 22, borderRadius: 11, paddingHorizontal: 8, marginLeft: 6 },
   input: { borderBottomWidth: 1.5, paddingHorizontal: 0, paddingVertical: 8, fontSize: 17, minHeight: 44 },
+  typeChip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, borderRadius: 17, borderWidth: 1, paddingHorizontal: 12 },
+  tag: { height: 30, borderRadius: 15, paddingHorizontal: 12, justifyContent: 'center' },
   audio: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 26 },
   play: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   reminder: { flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, paddingVertical: 6, marginBottom: 6 },
-  original: { padding: 14, borderRadius: 18 },
-  origImg: { width: '100%', height: 260, borderRadius: 12 },
+  original: { padding: 14, borderRadius: 18, marginTop: 22 },
+  origImg: { width: '100%', height: 240, borderRadius: 12 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1 },
+  track: { width: 46, height: 28, borderRadius: 14, borderWidth: 1.5, padding: 3, justifyContent: 'center' },
+  knob: { width: 20, height: 20, borderRadius: 10 },
+  pullHint: { position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 14, height: 30, borderRadius: 15, justifyContent: 'center' },
+  headBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  done: { height: 36, borderRadius: 18, paddingHorizontal: 16, justifyContent: 'center', marginLeft: 6 },
 });

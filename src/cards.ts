@@ -2,7 +2,8 @@ import { db, notifyChange, nowIso } from './db';
 import { ulid } from './lib/ids';
 import { normalizeDate } from './lib/dates';
 import type { CardType } from './theme';
-import { getType, typeExists } from './types';
+import { ensureNoteType, getType, typeExists, typeFields } from './types';
+import { findField, getField, parseValue } from './fields';
 import { getOriginal } from './originals';
 
 export type CardState = 'pending' | 'ready' | 'error';
@@ -29,6 +30,10 @@ export type CardRow = {
   error: string | null;
   attempts: number;
   slot: number;
+  favorite: number;
+  hidden: number;
+  expires_at: string | null;
+  types: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -37,9 +42,9 @@ export type Props = {
   city?: string;
   category?: string;
   year?: number;
-  film_kind?: 'film' | 'series';
+  film_kind?: string;
   author?: string;
-  book_kind?: 'book' | 'article';
+  book_kind?: string;
   source_site?: string;
   price?: string;
   note_text?: string;
@@ -67,7 +72,7 @@ export function parseCard(r: CardRow): Card {
 }
 
 /** Поля, которые человек может поправить. Поля из props пишутся как 'props.<имя>'. */
-export const TOP_FIELDS = ['type', 'title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'lat', 'lon', 'tags', 'entity_ref', 'archived_at'] as const;
+export const TOP_FIELDS = ['type', 'title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'lat', 'lon', 'tags', 'entity_ref', 'archived_at', 'favorite', 'hidden', 'expires_at'] as const;
 
 type Fields = Record<string, unknown> & { props: Props };
 
@@ -80,13 +85,13 @@ export function aiCards(raw: Record<string, unknown>): Record<string, unknown>[]
   return [raw];
 }
 
-const LEGACY_PROPS = ['city', 'category', 'film_kind', 'author', 'book_kind', 'source_site', 'price', 'note_text', 'transcript', 'search_query', 'clarify'];
+const LEGACY_PROPS = ['city', 'category', 'film_kind', 'author', 'book_kind', 'source_site', 'price', 'note_text', 'transcript', 'search_query', 'clarify', 'entity_kind'];
 
 /** Код переводит одну карточку из ответа ИИ в поля карточки. */
 export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unknown>): Fields {
   const t = s(j.type);
-  const type = t && typeExists(t) ? t : 'note';
-  const tags = Array.isArray(j.tags) ? (j.tags as unknown[]).map(s).filter(Boolean).slice(0, 3) : [];
+  const type = t && typeExists(t) ? t : ensureNoteType();
+  const tags = Array.isArray(j.tags) ? (j.tags as unknown[]).map(s).filter(Boolean).slice(0, 5) : [];
   const props: Props = {};
   for (const k of LEGACY_PROPS) {
     const v = s(j[k]);
@@ -94,15 +99,16 @@ export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unkn
   }
   const year = n(j.year);
   if (year) props.year = Math.round(year);
-  const def = getType(type);
+  const own = typeFields(getType(type));
   if (Array.isArray(j.fields)) {
     for (const f of j.fields as { key?: unknown; value?: unknown }[]) {
-      const key = s(f?.key);
-      const val = s(f?.value);
-      if (!key || !val) continue;
-      const fd = def.fields.find((x) => x.key === key);
-      if (fd?.kind === 'number' && isFinite(Number(val.replace(/\s/g, '').replace(',', '.')))) props[key] = Number(val.replace(/\s/g, '').replace(',', '.'));
-      else props[key] = val;
+      const rawKey = s(f?.key);
+      if (!rawKey || f?.value === undefined || f?.value === null || f?.value === '') continue;
+      // Ключ — id поля словаря; если ИИ написал название или синоним, находим поле по нему
+      const def = own.find((x) => x.key === rawKey) ?? getField(rawKey) ?? findField(rawKey);
+      const key = def ? ('key' in def ? (def as { key: string }).key : def.id) : rawKey;
+      const v = def ? parseValue(def.dtype, f.value) : s(f.value);
+      if (v !== null && v !== undefined) props[key] = v;
     }
   }
   const tr = raw ? s(raw.transcript) : null;
@@ -122,6 +128,7 @@ export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unkn
     lat: okCoords ? lat : null,
     lon: okCoords ? lon : null,
     tags,
+    expires_at: normalizeDate(j.expires_at),
     confidence: n(j.confidence),
     props,
   };
@@ -166,6 +173,8 @@ export function assembleCard(cardId: string) {
   f = f as Fields;
   f.archived_at = null;
   f.entity_ref = null;
+  f.favorite = 0;
+  f.hidden = 0;
   const enr = d.getAllSync<{ field: string; value: string | null }>('SELECT field, value FROM enrichments WHERE card_id = ?', cardId);
   for (const e of enr) {
     const v = e.value === null ? null : JSON.parse(e.value);
@@ -182,7 +191,7 @@ export function assembleCard(cardId: string) {
   const now = nowIso();
   d.runSync(
     `UPDATE cards SET type=?, title=?, summary=?, archived_at=?, date_start=?, date_end=?, lat=?, lon=?, place_name=?, address=?,
-       with_whom=?, tags=?, props=?, entity_ref=?, confidence=?, updated_at=? WHERE id=?`,
+       with_whom=?, tags=?, props=?, entity_ref=?, confidence=?, favorite=?, hidden=?, expires_at=?, types=?, updated_at=? WHERE id=?`,
     (f.type as string) ?? null,
     (f.title as string) ?? card.title,
     (f.summary as string) ?? null,
@@ -198,6 +207,11 @@ export function assembleCard(cardId: string) {
     JSON.stringify(f.props ?? {}),
     (f.entity_ref as string) ?? null,
     (f.confidence as number) ?? card.confidence,
+    f.favorite ? 1 : 0,
+    f.hidden ? 1 : 0,
+    (f.expires_at as string) ?? null,
+    // Карточка хранит список типов; пока используется один, главный
+    JSON.stringify(f.type ? [f.type] : []),
     now,
     cardId,
   );
@@ -212,7 +226,9 @@ export function reindex(cardId: string) {
   const o = getOriginal(c.original_id);
   const parts = [
     c.title, c.summary, c.place_name, c.address, c.with_whom, c.tags.join(' '),
-    ...Object.values(c.props).filter((v) => typeof v === 'string' || typeof v === 'number').map(String),
+    ...Object.values(c.props).flatMap((v) =>
+      typeof v === 'string' || typeof v === 'number' ? [String(v)] : Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : x && typeof x === 'object' ? String((x as { t?: unknown }).t ?? '') : '')) : [],
+    ),
     o?.text, o?.url, o?.note,
   ].filter(Boolean);
   d.runSync('DELETE FROM cards_fts WHERE card_id = ?', cardId);
@@ -269,14 +285,29 @@ export function getCard(id: string): Card | null {
   return r ? parseCard(r) : null;
 }
 
-export function allCards(includeArchived = false): Card[] {
-  const rows = db().getAllSync<CardRow>(
-    `SELECT * FROM cards ${includeArchived ? '' : 'WHERE archived_at IS NULL'} ORDER BY created_at DESC`,
-  );
+/** Скрытые карточки не показываются нигде, пока их явно не попросить. */
+export function allCards(includeArchived = false, includeHidden = false): Card[] {
+  const where = [includeArchived ? null : 'archived_at IS NULL', includeHidden ? null : 'hidden = 0'].filter(Boolean);
+  const rows = db().getAllSync<CardRow>(`SELECT * FROM cards ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC`);
   return rows.map(parseCard);
 }
 
-export function searchCards(q: string, opts: { archived: boolean | null; types: CardType[]; period: 'all' | 'future' | 'past' }): Card[] {
+export function favoriteCards(): Card[] {
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE favorite = 1 AND archived_at IS NULL ORDER BY updated_at DESC').map(parseCard);
+}
+
+export function hiddenCards(): Card[] {
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE hidden = 1 ORDER BY created_at DESC').map(parseCard);
+}
+
+/** Карточки, у которых прошёл срок «Актуально до»: Kept предлагает убрать их в архив. */
+export function expiredCards(): Card[] {
+  const today = new Date();
+  const d = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE archived_at IS NULL AND expires_at IS NOT NULL AND substr(expires_at, 1, 10) < ? ORDER BY expires_at', d).map(parseCard);
+}
+
+export function searchCards(q: string, opts: { archived: boolean | null; types: CardType[]; period: 'all' | 'future' | 'past'; hidden?: boolean }): Card[] {
   const tokens = q
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -289,6 +320,7 @@ export function searchCards(q: string, opts: { archived: boolean | null; types: 
     args.push(tokens.map((t) => `"${t.replace(/"/g, '')}"*`).join(' '));
   }
   if (opts.archived !== null) where.push(opts.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
+  if (!opts.hidden) where.push('hidden = 0');
   if (!where.length) where.push('1=1');
   if (opts.types.length) {
     where.push(`type IN (${opts.types.map(() => '?').join(',')})`);
@@ -353,7 +385,7 @@ export function allTags(): string[] {
 }
 
 export function typeCounts(): Map<string, number> {
-  const rows = db().getAllSync<{ type: string | null; n: number }>('SELECT type, COUNT(*) n FROM cards WHERE archived_at IS NULL GROUP BY type');
+  const rows = db().getAllSync<{ type: string | null; n: number }>('SELECT type, COUNT(*) n FROM cards WHERE archived_at IS NULL AND hidden = 0 GROUP BY type');
   return new Map(rows.map((r) => [r.type ?? 'note', r.n]));
 }
 

@@ -134,6 +134,25 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS chat_time ON chat(created_at);
   `,
+  `
+  CREATE TABLE IF NOT EXISTS fields (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    dtype TEXT NOT NULL,
+    synonyms TEXT NOT NULL DEFAULT '[]',
+    hint TEXT,
+    options TEXT,
+    unit TEXT,
+    display TEXT,
+    builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  ALTER TABLE cards ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE cards ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE cards ADD COLUMN expires_at TEXT;
+  ALTER TABLE cards ADD COLUMN types TEXT;
+  UPDATE cards SET types = json_array(type) WHERE type IS NOT NULL;
+  `,
 ];
 
 export function db(): SQLite.SQLiteDatabase {

@@ -6,11 +6,12 @@ import { CardRow, ROW_HEIGHT } from '../../components/CardRow';
 import { Icon, typeIconName } from '../../components/Icon';
 import { TextInput } from '../../components/Text';
 import { Text } from '../../components/Text';
-import { Empty, IconButton, Logo } from '../../components/ui';
+import { ChatFab, Empty, IconButton, Logo } from '../../components/ui';
 import { useLive } from '../../hooks';
 import { useNav, type Space } from '../../nav';
 import { useColors } from '../../theme';
-import { allTypes, BASE_FIELDS, deleteType, getType } from '../../types';
+import { allTypes, BASE_FIELDS, deleteType, getType, typeFields } from '../../types';
+import { DATA_TYPES } from '../../fields';
 import type { ChatContext } from '../../chat';
 import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
@@ -18,7 +19,7 @@ import { ArchiveScreen } from '../ArchiveScreen';
 import { CalendarScreen } from '../CalendarScreen';
 import { MapScreen } from '../MapScreen';
 import { WantScreen } from '../WantScreen';
-import { cardsWord, SPACES, Tile, type Ex } from './shared';
+import { cardsWord, spaceCards, spaceCounts, SPACES, SYSTEM_SPACES, Tile, type Ex } from './shared';
 
 function titleOf(ex: Ex): string {
   if (ex.kind === 'cats') return 'Категории';
@@ -41,14 +42,7 @@ function contextOf(ex: Ex): ChatContext | null {
     return { label: getType(ex.id).plural, cardIds: allCards(false).filter((x) => x.type === ex.id).map((x) => x.id) };
   }
   if (ex.kind === 'space') {
-    const all = allCards(true);
-    const ids =
-      ex.id === 'archive'
-        ? all.filter((x) => x.archived_at)
-        : ex.id === 'want'
-          ? all.filter((x) => !x.archived_at)
-          : applyView(all, ex.id === 'calendar' ? VIEWS.calendar : VIEWS.map);
-    return { label: SPACES.find((s) => s.id === ex.id)?.title ?? '', cardIds: ids.map((x) => x.id) };
+    return { label: SPACES.find((s) => s.id === ex.id)?.title ?? '', cardIds: spaceCards(ex.id).map((x) => x.id) };
   }
   return null;
 }
@@ -72,9 +66,9 @@ function TypeTemplate({ id, onDeleted }: { id: string; onDeleted: () => void }) 
   const t = getType(id);
   const [open, setOpen] = useState<string | null>(null);
   const base = BASE_FIELDS.filter((k) => !['lat', 'lon'].includes(k) && (t.hasPlace || !['place_name', 'address', 'props.city'].includes(k)));
-  const rows: { key: string; label: string; options?: string[] }[] = [
+  const rows: { key: string; label: string; kind?: string; options?: string[] }[] = [
     ...base.map((k) => ({ key: k, label: BASE_LABELS[k] ?? k })),
-    ...t.fields.map((f) => ({ key: f.key, label: f.label, options: f.kind === 'enum' ? (f.options ?? []).map((o) => o.label) : undefined })),
+    ...typeFields(t).map((f) => ({ key: f.key, label: f.label, kind: DATA_TYPES[f.dtype].label, options: f.options?.length ? f.options : undefined })),
   ];
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
@@ -91,14 +85,12 @@ function TypeTemplate({ id, onDeleted }: { id: string; onDeleted: () => void }) 
         >
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: '600' }}>{r.label}</Text>
-            <Text style={{ color: c.textDim, fontSize: 14 }}>{r.options?.length ? (open === r.key ? 'скрыть' : `${r.options.length} вариантов`) : '—'}</Text>
+            <Text style={{ color: c.textDim, fontSize: 14 }}>{r.options?.length ? (open === r.key ? 'скрыть' : `${r.options.length} вариантов`) : r.kind ?? '—'}</Text>
           </View>
           {open === r.key && r.options ? <Text style={{ color: c.textDim, fontSize: 14, marginTop: 6, lineHeight: 20 }}>{r.options.join(' · ')}</Text> : null}
         </Pressable>
       ))}
-      {t.builtin ? (
-        <Text style={{ color: c.textDim, fontSize: 13, textAlign: 'center', marginTop: 24 }}>Это встроенная категория, её нельзя удалить.</Text>
-      ) : (
+      {false ? null : (
         <Pressable
           onPress={() =>
             Alert.alert('Удалить категорию?', `«${t.plural}» пропадёт из списка. Карточек в ней нет.`, [
@@ -155,10 +147,12 @@ export function Expanded({ stack, fromY, closing, onBack, onPush, onClosed }: {
           <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
             {titleOf(ex)}
           </Text>
-          {ex.kind !== 'template' ? <IconButton icon="chat" size={20} onPress={() => nav.push({ name: 'chat', context: contextOf(ex) })} /> : null}
           <Logo size={17} dim ring={false} />
         </View>
         <Body key={stack.length + ex.kind + ('id' in ex ? ex.id : '')} ex={ex} onPush={onPush} onBack={onBack} />
+        {ex.kind === 'type' || ex.kind === 'space' || ex.kind === 'recent' ? (
+          <ChatFab bottom={insets.bottom} onPress={() => nav.push({ name: 'chat', context: contextOf(ex) })} />
+        ) : null}
       </Animated.View>
     </Animated.View>
   );
@@ -197,6 +191,15 @@ function Body({ ex, onPush, onBack }: { ex: Ex; onPush: (e: Ex) => void; onBack:
     );
   }
 
+  if (ex.kind === 'space' && (ex.id === 'favorite' || ex.id === 'hidden')) {
+    return (
+      <Animated.View style={{ flex: 1, opacity: fade }}>
+        {search}
+        <Cards q={q} type={null} space={ex.id} onOpen={(id) => nav.push({ name: 'card', id })} />
+      </Animated.View>
+    );
+  }
+
   if (ex.kind === 'space') {
     return (
       <Animated.View style={{ flex: 1, opacity: fade }}>
@@ -209,7 +212,7 @@ function Body({ ex, onPush, onBack }: { ex: Ex; onPush: (e: Ex) => void; onBack:
     <Animated.View style={{ flex: 1, opacity: fade }}>
       {search}
       {ex.kind === 'cats' ? (
-        <Categories q={q} onOpen={(id, empty) => onPush(empty ? { kind: 'template', id } : { kind: 'type', id })} />
+        <Categories q={q} onOpen={(id, empty) => onPush(empty ? { kind: 'template', id } : { kind: 'type', id })} onSpace={(id) => onPush({ kind: 'space', id })} />
       ) : ex.kind === 'spaces' ? (
         <Spaces q={q} onOpen={(id) => onPush({ kind: 'space', id })} />
       ) : (
@@ -244,8 +247,9 @@ function Grid({ items, rest }: { items: React.ReactNode[]; rest?: React.ReactNod
   );
 }
 
-function Categories({ q, onOpen }: { q: string; onOpen: (id: string, empty: boolean) => void }) {
+function Categories({ q, onOpen, onSpace }: { q: string; onOpen: (id: string, empty: boolean) => void; onSpace: (id: Space) => void }) {
   const counts = useLive(() => typeCounts()) ?? new Map<string, number>();
+  const archived = useLive(() => spaceCounts().archive) ?? 0;
   const types = useMemo(
     () =>
       allTypes()
@@ -258,32 +262,31 @@ function Categories({ q, onOpen }: { q: string; onOpen: (id: string, empty: bool
     const n = counts.get(t.id) ?? 0;
     return <Tile key={t.id} muted={!n} icon={typeIconName(t)} title={t.plural} sub={n ? `${n} ${cardsWord(n)}` : 'пока пусто'} onPress={() => onOpen(t.id, !n)} />;
   };
-  return <Grid items={types.filter((t) => counts.get(t.id)).map(tile)} rest={types.filter((t) => !counts.get(t.id)).map(tile)} />;
+  // Под линией: архив первым, потом пустые категории
+  const archiveTile = <Tile key="__archive" muted icon="archive" title="Архив" sub={`${archived} ${cardsWord(archived)}`} onPress={() => onSpace('archive')} />;
+  const showArchive = !q.trim() || norm('архив').includes(norm(q));
+  return <Grid items={types.filter((t) => counts.get(t.id)).map(tile)} rest={[...(showArchive ? [archiveTile] : []), ...types.filter((t) => !counts.get(t.id)).map(tile)]} />;
 }
 
 function Spaces({ q, onOpen }: { q: string; onOpen: (id: Space) => void }) {
-  const cards = useLive(() => allCards(true)) ?? [];
-  const count = useMemo(() => {
-    const active = cards.filter((x) => !x.archived_at);
-    return {
-      want: active.length,
-      calendar: applyView(cards, VIEWS.calendar).length,
-      map: applyView(cards, VIEWS.map).length,
-      archive: cards.length - active.length,
-    };
-  }, [cards]);
-  const tile = (s: (typeof SPACES)[number]) => (
-    <Tile key={s.id} icon={s.icon} title={s.title} sub={`${count[s.id]} ${cardsWord(count[s.id])}`} onPress={() => onOpen(s.id)} />
-  );
+  const count = useLive(() => spaceCounts());
+  const tile = (s: (typeof SPACES)[number]) => {
+    const n = count?.[s.id] ?? 0;
+    return <Tile key={s.id} muted={SYSTEM_SPACES.includes(s.id)} icon={s.icon} title={s.title} sub={`${n} ${cardsWord(n)}`} onPress={() => onOpen(s.id)} />;
+  };
   const shown = SPACES.filter((s) => !q.trim() || norm(s.title).includes(norm(q)));
-  return <Grid items={shown.filter((s) => s.id !== 'archive').map(tile)} rest={shown.filter((s) => s.id === 'archive').map(tile)} />;
+  return <Grid items={shown.filter((s) => !SYSTEM_SPACES.includes(s.id)).map(tile)} rest={shown.filter((s) => SYSTEM_SPACES.includes(s.id)).map(tile)} />;
 }
 
-function Cards({ q, type, onOpen }: { q: string; type: string | null; onOpen: (id: string) => void }) {
+function Cards({ q, type, space, onOpen }: { q: string; type: string | null; space?: Space; onOpen: (id: string) => void }) {
   const c = useColors();
-  const all = useLive(() => allCards(false)) ?? [];
-  const found = useLive(() => (q.trim() ? searchCards(q, { archived: false, types: type ? [type] : [], period: 'all' }) : null), [q, type]);
-  const data: Card[] = found ?? (type ? all.filter((x) => x.type === type) : all);
+  const all = useLive(() => (space ? spaceCards(space) : allCards(false)), [space]) ?? [];
+  const found = useLive(
+    () => (q.trim() ? searchCards(q, { archived: space === 'hidden' ? null : false, types: type ? [type] : [], period: 'all', hidden: space === 'hidden' }) : null),
+    [q, type, space],
+  );
+  const scoped = found && space ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found;
+  const data: Card[] = scoped ?? (type ? all.filter((x) => x.type === type) : all);
   return (
     <FlatList
       data={data}

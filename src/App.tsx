@@ -6,12 +6,13 @@ import { AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { db } from './db';
+import { extractUrl } from './originals';
 import { log } from './db/log';
 import { ErrorBoundary } from './ErrorBoundary';
 import { OverlayFrame } from './components/OverlayFrame';
 import { NavProvider, useNav } from './nav';
 import { processQueue, watchNetwork } from './pipeline';
-import { seedTypes } from './types';
+import { seedFields } from './fields';
 import { currentCoords } from './location';
 import { ensurePermission, initNotifications } from './reminders';
 import { initReadyChannel } from './notify';
@@ -26,7 +27,7 @@ import { HomeScreen } from './screens/HomeScreen';
 import { JournalScreen } from './screens/JournalScreen';
 import { LocationPickerScreen } from './screens/LocationPickerScreen';
 import { MapScreen } from './screens/MapScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
+import { HelpScreen, SettingsScreen } from './screens/SettingsScreen';
 import { WantScreen } from './screens/WantScreen';
 import { useColors } from './theme';
 import { ToastProvider } from './toast';
@@ -56,7 +57,11 @@ function Shell() {
     if (!hasShareIntent) return;
     const si = shareIntent;
     log('info', 'Получено через «Поделиться»', { type: si.type, text: si.text?.slice(0, 200), webUrl: si.webUrl, files: si.files?.map((f) => f.mimeType) });
-    nav.replaceTop({ name: 'capture', share: { ...si } });
+    // «Поделиться» открывает общий чат: содержимое уже в строке ввода, можно дописать пару слов
+    const files = (si.files ?? []).map((f) => ({ path: f.path, mimeType: f.mimeType, fileName: f.fileName }));
+    const url = si.webUrl || extractUrl(si.text);
+    const text = [si.text && si.text !== url ? si.text : null, url && !(si.text ?? '').includes(url) ? url : null].filter(Boolean).join('\n') || url || '';
+    nav.replaceTop({ name: 'chat', prefill: { text, files } });
     resetShareIntent();
   }, [hasShareIntent, shareIntent]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -110,10 +115,11 @@ function Shell() {
             {o.name === 'space' && o.space === 'archive' && <ArchiveScreen />}
             {o.name === 'pickLocation' && <LocationPickerScreen cardId={o.cardId} />}
             {o.name === 'settings' && <SettingsScreen />}
+            {o.name === 'help' && <HelpScreen />}
             {o.name === 'journal' && <JournalScreen />}
             {o.name === 'photo' && <PhotoScreen cardId={o.cardId} />}
             {o.name === 'ask' && <AskScreen />}
-            {o.name === 'chat' && <ChatScreen context={o.context} onClose={nav.pop} />}
+            {o.name === 'chat' && <ChatScreen context={o.context} focusId={o.focusId} prefill={o.prefill} onClose={nav.pop} />}
           </ErrorBoundary>
         </OverlayFrame>
       ))}
@@ -125,7 +131,7 @@ export default function App() {
   useEffect(() => {
     try {
       db();
-      seedTypes();
+      seedFields();
       log('info', 'Приложение запущено');
     } catch (e) {
       console.warn('DB init failed', e);

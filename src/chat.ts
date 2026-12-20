@@ -1,7 +1,7 @@
 // Общий чат: всё, что человек отправляет, и что Kept с этим сделал.
 // Одна отправка = одно сообщение (текст и все вложения вместе), под ним итог: сохранил или ответил.
-import { askMemory, type Action, type QA } from './ask';
-import { deleteCard, getCard } from './cards';
+import { askMemory, runAction, type Action, type QA } from './ask';
+import { deleteCard, getCard, parseCard, type Card, type CardRow } from './cards';
 import { db, notifyChange, nowIso } from './db';
 import { errorMessage, log } from './db/log';
 import { ulid } from './lib/ids';
@@ -10,7 +10,7 @@ import { guessMime, saveCapture, type SharedFile } from './originals';
 import { processQueue } from './pipeline';
 import { cancelAllFor } from './reminders';
 
-export type ChatContext = { label: string; cardIds: string[] };
+export type ChatContext = { label: string; cardIds: string[]; hint?: string };
 
 export type ChatMessage = {
   id: string;
@@ -93,11 +93,16 @@ export function looksLikeQuestion(text: string): boolean {
 }
 
 function history(): QA[] {
+  // Последние сообщения и карточки, которые Kept в них показал или сохранил: «удали эту заметку» понятно, о какой речь
   return chatMessages(12)
-    .filter((m) => m.kind === 'ask' && m.answer)
-    .slice(0, 4)
+    .filter((m) => (m.kind === 'ask' && m.answer) || (m.kind === 'save' && m.card_ids.length))
+    .slice(0, 8)
     .reverse()
-    .map((m) => ({ question: m.question || m.text || '', answer: m.answer!, cardIds: m.answer_ids }));
+    .map((m) =>
+      m.kind === 'save'
+        ? { question: m.text || m.question || 'голосовое', answer: `Сохранил: ${messageCards(m.card_ids).map((x) => x.title ?? 'без названия').join(', ')}`, cardIds: messageCards(m.card_ids).map((x) => x.id) }
+        : { question: m.question || m.text || '', answer: m.answer!, cardIds: m.action?.cardIds.length ? m.action.cardIds : m.answer_ids },
+    );
 }
 
 function save(msgId: string, input: { text?: string | null; files?: SharedFile[]; audioUri?: string | null }) {
@@ -126,6 +131,24 @@ async function ask(msgId: string, input: { text?: string | null; audioUri?: stri
     return;
   }
   update(msgId, { kind: 'ask', question: r.question, answer: r.answer, answer_ids: r.cardIds, action: r.action ?? null, error: null });
+  // Напоминание и смену вида показа делаем сразу: это легко отменить, спрашивать «да» незачем
+  if (r.action && (r.action.kind === 'remind' || r.action.kind === 'set_display')) {
+    try {
+      update(msgId, { action_result: await runAction(r.action) });
+    } catch (e) {
+      update(msgId, { action_result: `Не получилось: ${errorMessage(e)}` });
+    }
+  }
+}
+
+/** Все карточки, которые получились из сообщения (ИИ мог сделать из одного сохранения несколько). */
+export function messageCards(cardIds: string[]): Card[] {
+  if (!cardIds.length) return [];
+  const rows = db().getAllSync<CardRow>(
+    `SELECT * FROM cards WHERE original_id IN (SELECT original_id FROM cards WHERE id IN (${cardIds.map(() => '?').join(',')})) ORDER BY created_at, slot`,
+    ...cardIds,
+  );
+  return rows.map(parseCard);
 }
 
 /** Отправка из чата. Вложения и ссылки сохраняются всегда; текст — если это не явный вопрос; голос решает ИИ. */
@@ -153,10 +176,9 @@ export async function sendChat(input: { text?: string | null; files?: SharedFile
 export async function redoAsQuestion(id: string) {
   const m = getMessage(id);
   if (!m) return;
-  for (const cid of m.card_ids) {
-    if (!getCard(cid)) continue;
-    await cancelAllFor(cid);
-    deleteCard(cid);
+  for (const card of messageCards(m.card_ids)) {
+    await cancelAllFor(card.id);
+    deleteCard(card.id);
   }
   update(id, { kind: 'pending', card_ids: [] });
   try {

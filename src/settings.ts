@@ -42,3 +42,40 @@ export async function saveSettings(apiKey: string, model: string) {
   await SecureStore.setItemAsync(KEY_MODEL, model.trim() || DEFAULT_MODEL);
   cache = { apiKey: apiKey.trim(), model: model.trim() || DEFAULT_MODEL };
 }
+
+const KEY_NOTIFY = 'notify_enabled';
+
+/** Один переключатель: уведомления о готовых карточках и напоминания. */
+export function notificationsOn(): boolean {
+  try {
+    return SecureStore.getItem(KEY_NOTIFY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function setNotificationsOn(on: boolean) {
+  try {
+    SecureStore.setItem(KEY_NOTIFY, on ? 'on' : 'off');
+  } catch {}
+}
+
+/** Проверка ключа: короткий запрос к Gemini. */
+export async function checkApiKey(apiKey: string, model: string): Promise<string | null> {
+  const key = apiKey.trim() || BUILT_IN_KEY;
+  if (!key) return 'Ключ не указан';
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'Ответь одним словом: ок' }] }] }),
+    });
+    if (r.ok) return null;
+    if (r.status === 400 || r.status === 401 || r.status === 403) return 'Ключ не подходит';
+    if (r.status === 429) return 'Ключ рабочий, но лимит на сегодня исчерпан';
+    if (r.status === 404) return 'Модель не найдена';
+    return `Ошибка ${r.status}`;
+  } catch {
+    return 'Нет связи с интернетом';
+  }
+}

@@ -5,7 +5,7 @@ import { log } from './db/log';
 import { ulid } from './lib/ids';
 import { hasTime, parseLocal } from './lib/dates';
 import { getCard } from './cards';
-import { typeMeta } from './theme';
+import { notificationsOn } from './settings';
 
 export const CHANNEL = 'reminders';
 
@@ -44,9 +44,10 @@ async function schedule(cardId: string, at: Date, auto: boolean) {
   if (!card || at.getTime() <= Date.now() + 30_000) return;
   let nid: string | null = null;
   try {
-    nid = await Notifications.scheduleNotificationAsync({
+    // Выключены в настройках: напоминание запоминаем, но не ставим
+    if (notificationsOn()) nid = await Notifications.scheduleNotificationAsync({
       content: {
-        title: `${typeMeta(card.type).icon} ${card.title ?? 'Kept'}`,
+        title: card.title ?? 'Kept',
         body: [card.summary, card.place_name, card.with_whom ? `с кем: ${card.with_whom}` : null].filter(Boolean).join(' · ') || 'Напоминание',
         data: { cardId },
       },

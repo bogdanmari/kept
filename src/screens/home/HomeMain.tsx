@@ -13,7 +13,7 @@ import { useColors } from '../../theme';
 import { allTypes } from '../../types';
 import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
-import { SPACES, type Ex } from './shared';
+import { SPACES, SYSTEM_SPACES, spaceCounts, type Ex } from './shared';
 
 const RECENT = 8;
 const TOP_TYPES = 5;
@@ -22,10 +22,6 @@ const MORE_H = 62;
 /** Место под нижней плашкой голоса и точками экранов. */
 const BAR_H = 52;
 
-function todayLine(): string {
-  const s = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
 
 /** Чип ленты категорий: иконка, название и тусклое число. */
 function RibbonChip({ icon, label, count, all, onPress }: { icon?: IconName; label: string; count?: number; all?: boolean; onPress: () => void }) {
@@ -74,8 +70,8 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
   const insets = useSafeAreaInsets();
   const secY = useRef({ cats: 0, spaces: 0, recent: 0 });
 
-  const everything = useLive(() => allCards(true)) ?? [];
-  const cards = useMemo(() => everything.filter((x) => !x.archived_at), [everything]);
+  const everything = useLive(() => allCards(true, true)) ?? [];
+  const cards = useMemo(() => everything.filter((x) => !x.archived_at && !x.hidden), [everything]);
   const counts = useLive(() => typeCounts()) ?? new Map<string, number>();
   const types = useMemo(
     () =>
@@ -84,15 +80,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
         .sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0)),
     [counts],
   );
-  const spaceCount = useMemo(
-    () => ({
-      want: cards.length,
-      calendar: applyView(cards, VIEWS.calendar).length,
-      map: applyView(cards, VIEWS.map).length,
-      archive: everything.length - cards.length,
-    }),
-    [cards, everything],
-  );
+  const spaceCount = useMemo(() => spaceCounts(), [everything]); // eslint-disable-line react-hooks/exhaustive-deps
   // Главная не прокручивается: недавних столько, сколько целых строк влезает над нижней плашкой
   const [areaH, setAreaH] = useState(0);
   const fit = Math.max(1, Math.min(RECENT, Math.floor((areaH - MORE_H) / ROW_HEIGHT)));
@@ -114,7 +102,6 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
-      <Text style={[styles.date, { color: c.textDim }]}>{todayLine()}</Text>
       <View style={styles.hd}>
         <View style={{ paddingLeft: 14, paddingTop: 6 }}>
           <Logo size={52} />
@@ -140,7 +127,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
       <View onLayout={(e) => (secY.current.spaces = e.nativeEvent.layout.y)}>
         <Label title="Пространства" />
         <ScrollView {...ribbonProps}>
-          {SPACES.map((s) => (
+          {SPACES.filter((s) => !SYSTEM_SPACES.includes(s.id)).map((s) => (
             <Pressable
               key={s.id}
               onPress={() => expand({ kind: 'space', id: s.id }, 'spaces')}
@@ -287,7 +274,7 @@ const styles = StyleSheet.create({
   searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 6 },
   searchLive: { marginHorizontal: 16, marginTop: 8 },
   date: { fontSize: 13, fontWeight: '600', paddingHorizontal: 20, paddingTop: 8 },
-  hd: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 2 },
+  hd: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 12 },
   label: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
   ribbon: { gap: 8, paddingHorizontal: 20 },
   chip: { height: 36, borderRadius: 18, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 11, paddingRight: 13 },

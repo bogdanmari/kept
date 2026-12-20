@@ -11,7 +11,28 @@ import { GeminiProvider } from './ai/gemini';
 import { ARCHIVIST } from './ai/skill';
 import { FALLBACK_MODEL, getApiKey, getModel } from './settings';
 import { aiCards, assembleCard, getCard, setEnrichment, setState, type CardRow } from './cards';
-import { allTypes, createType, getType } from './types';
+import { addTypeField, allTypes, createType, getType } from './types';
+import { getField } from './fields';
+
+const IMPLICIT_TYPES: Record<string, [string, string, string]> = {
+  place: ['Место', 'Места', 'place'],
+  film: ['Фильм', 'Фильмы', 'film'],
+  series: ['Сериал', 'Сериалы', 'film'],
+  book: ['Книга', 'Книги', 'book'],
+  article: ['Статья', 'Статьи', 'book'],
+  event: ['Событие', 'События', 'event'],
+  note: ['Заметка', 'Заметки', 'note'],
+  shopping: ['Покупка', 'Покупки', 'product'],
+  product: ['Покупка', 'Покупки', 'product'],
+  recipe: ['Рецепт', 'Рецепты', 'recipe'],
+  idea: ['Идея', 'Идеи', 'idea'],
+  task: ['Дело', 'Дела', 'project'],
+  todo: ['Дело', 'Дела', 'project'],
+  music: ['Музыка', 'Музыка', 'music'],
+  gift: ['Подарок', 'Подарки', 'gift'],
+  travel: ['Поездка', 'Поездки', 'travel'],
+  person: ['Человек', 'Люди', 'person'],
+};
 import { notifyFailed, notifyInfo, notifyReady } from './notify';
 import { COMMAND_HINT, INTENT } from './ai/intent';
 import type { AiProvider } from './ai/provider';
@@ -234,6 +255,21 @@ export async function processCard(cardId: string): Promise<void> {
   }
   const items = aiCards(json);
   if (intent?.forcedType && items[0]) items[0].type = intent.forcedType;
+  // ИИ иногда ссылается на категорию, которую забыл описать в new_types: заводим её сама
+  // и добавляем в категорию поля словаря, которые он заполнил в карточке
+  for (const it of items) {
+    const tid = typeof it.type === 'string' ? it.type.trim() : '';
+    if (tid && !allTypes().some((t) => t.id === tid)) {
+      const known = IMPLICIT_TYPES[tid];
+      if (known) it.type = createType({ id: tid, label: known[0], plural: known[1], icon: known[2], hasPlace: tid === 'place' || tid === 'event' });
+    }
+    const t = allTypes().find((x) => x.id === it.type);
+    if (!t || !Array.isArray(it.fields)) continue;
+    for (const f of it.fields as { key?: unknown }[]) {
+      const def = typeof f?.key === 'string' ? getField(f.key) : null;
+      if (def && !getType(t.id).fields.some((x) => x.key === def.id)) addTypeField(t.id, def.label, def.dtype);
+    }
+  }
   if (intent?.transcript && !json.transcript) json.transcript = intent.transcript;
   log('ai', `Ответ ИИ (${result.model}): ${items.map((c) => `«${String(c.title)}»`).join(', ')}`, { input: parts.filter((x) => x.kind === 'text'), output: json });
   d.runSync(
@@ -290,7 +326,9 @@ export async function enrich(cardId: string, o?: Original | null) {
   if (!c) return;
   const orig = o ?? getOriginal(c.original_id);
   const near = orig?.lat != null && orig?.lon != null ? { lat: orig.lat, lon: orig.lon } : null;
-  const wantsPlace = getType(c.type).hasPlace || !!c.place_name || !!c.address;
+  // Что это за объект, говорит ИИ (entity_kind); у старых карточек смотрим на категорию
+  const kind = typeof c.props.entity_kind === 'string' ? c.props.entity_kind : c.type === 'film' ? 'film' : c.type === 'book' ? (c.props.book_kind === 'article' ? 'article' : 'book') : c.type === 'place' ? 'place' : null;
+  const wantsPlace = getType(c.type).hasPlace || !!c.place_name || !!c.address || kind === 'place';
   if (wantsPlace && (c.lat === null || c.lon === null)) {
     const q = [c.place_name ?? (getType(c.type).hasPlace ? c.title : null), c.address, c.props.city].filter(Boolean).join(', ');
     if (q) {
@@ -307,8 +345,9 @@ export async function enrich(cardId: string, o?: Original | null) {
       }
     }
   }
-  if (c.type === 'film') {
-    const q = c.props.search_query || `${c.title} ${c.props.film_kind === 'series' ? 'сериал' : 'фильм'} ${c.props.year ?? ''}`;
+  if (kind === 'film' || kind === 'series') {
+    const series = kind === 'series' || ['series', 'Сериал'].includes(String(c.props.film_kind));
+    const q = c.props.search_query || `${c.title} ${series ? 'сериал' : 'фильм'} ${c.props.year ?? ''}`;
     const w = await wikiLookup(q);
     if (w) {
       setEnrichment(cardId, 'entity_ref', `wiki:ru:${w.title}`, 'wikipedia');
@@ -317,7 +356,7 @@ export async function enrich(cardId: string, o?: Original | null) {
       setEnrichment(cardId, 'props.wiki_url', w.url, 'wikipedia');
     }
   }
-  if (c.type === 'book' && c.props.book_kind !== 'article') {
+  if (kind === 'book') {
     const q = c.props.search_query || [c.title, c.props.author].filter(Boolean).join(' ');
     const b = await openLibraryLookup(q);
     if (b) {

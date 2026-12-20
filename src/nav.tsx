@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { ShareIntent } from 'expo-share-intent';
 import type { ChatContext } from './chat';
+import type { SharedFile } from './originals';
 
-export type Space = 'want' | 'calendar' | 'map' | 'archive';
+export type Space = 'favorite' | 'want' | 'calendar' | 'map' | 'archive' | 'hidden';
 
 export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'card'; id: string }
@@ -10,10 +11,11 @@ export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'space'; space: Space }
   | { name: 'pickLocation'; cardId: string }
   | { name: 'settings' }
+  | { name: 'help' }
   | { name: 'journal' }
   | { name: 'photo'; cardId: string }
   | { name: 'ask' }
-  | { name: 'chat'; context?: ChatContext | null }
+  | { name: 'chat'; context?: ChatContext | null; focusId?: string | null; prefill?: { text?: string | null; files?: SharedFile[] } | null }
 );
 
 let seq = 0;

@@ -1,9 +1,10 @@
-import { memo, useRef } from 'react';
+import { memo } from 'react';
 import { Alert, Image, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Icon, typeIconName } from './Icon';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { archiveCard, deleteCard, type Card } from '../cards';
 import { formatDate, parseLocal } from '../lib/dates';
 import { retryCard } from '../pipeline';
@@ -97,12 +98,22 @@ export function confirmDelete(card: Card, onDone?: () => void) {
 export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { card: Card; onPress: () => void; swipe?: boolean }) {
   const c = useColors();
   const toast = useToast();
-  const ref = useRef<SwipeableMethods>(null);
+  const x = useSharedValue(0);
+  const close = () => {
+    x.value = withTiming(0, { duration: 180 });
+  };
   const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
   const m = typeMeta(card.type);
 
   const row = (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.surface : c.bg }]}>
+    <Pressable
+      onPress={() => {
+        // Открытую строку нажатие сначала закрывает
+        if (x.value < -4) close();
+        else onPress();
+      }}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.surface : c.bg }]}
+    >
       <Thumb card={card} />
       <View style={[styles.body, { borderBottomColor: c.border }]}>
         <View style={{ flex: 1 }}>
@@ -146,17 +157,13 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
   if (!swipe) return row;
   const archived = !!card.archived_at;
   return (
-    <ReanimatedSwipeable
-      ref={ref}
-      friction={1.5}
-      rightThreshold={40}
-      overshootRight={false}
-      renderRightActions={() => (
+    <SwipeRow x={x}
+      actions={
         <View style={styles.actions}>
           <Pressable
             style={[styles.action, { backgroundColor: c.surface }]}
             onPress={() => {
-              ref.current?.close();
+              close();
               if (archived) {
                 archiveCard(card.id, false);
                 void syncAutoReminders(card.id);
@@ -174,7 +181,7 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
           <Pressable
             style={[styles.action, { backgroundColor: c.text }]}
             onPress={() => {
-              ref.current?.close();
+              close();
               confirmDelete(card);
             }}
           >
@@ -182,14 +189,49 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
             <Text style={[styles.actionText, { color: c.bg }]}>Удалить</Text>
           </Pressable>
         </View>
-      )}
+      }
     >
       {row}
-    </ReanimatedSwipeable>
+    </SwipeRow>
   );
 });
 
 export const ROW_HEIGHT = 70;
+const ACTIONS_W = 176;
+
+/** Смахивание строки влево. Срабатывает только на явно горизонтальный жест:
+ * если палец пошёл вертикально, жест сразу сдаётся и не мешает прокрутке списка
+ * (раньше смахивание перехватывало быструю прокрутку, и список «упирался»). */
+function SwipeRow({ x, actions, children }: { x: SharedValue<number>; actions: React.ReactNode; children: React.ReactNode }) {
+  const start = useSharedValue(0);
+  const pan = Gesture.Pan()
+    .activeOffsetX([-18, 18])
+    .failOffsetY([-8, 8])
+    .onBegin(() => {
+      'worklet';
+      start.value = x.value;
+    })
+    .onUpdate((e) => {
+      'worklet';
+      const v = start.value + e.translationX;
+      x.value = v > 0 ? 0 : v < -ACTIONS_W ? -ACTIONS_W + (v + ACTIONS_W) * 0.25 : v;
+    })
+    .onEnd((e) => {
+      'worklet';
+      const open = x.value < -ACTIONS_W / 2 || e.velocityX < -700;
+      x.value = withTiming(open && e.velocityX < 700 ? -ACTIONS_W : 0, { duration: 180 });
+    });
+  const front = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  const back = useAnimatedStyle(() => ({ opacity: x.value < -2 ? 1 : 0 }));
+  return (
+    <View style={{ height: ROW_HEIGHT, overflow: 'hidden' }}>
+      <Animated.View style={[styles.behind, back]}>{actions}</Animated.View>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={front}>{children}</Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingLeft: 20, height: ROW_HEIGHT },
@@ -197,7 +239,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '700', letterSpacing: -0.16, lineHeight: 21 },
   sub: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 },
   retry: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  actions: { flexDirection: 'row' },
-  action: { width: 84, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  actions: { flexDirection: 'row', width: ACTIONS_W, height: ROW_HEIGHT },
+  behind: { position: 'absolute', right: 0, top: 0, bottom: 0, flexDirection: 'row' },
+  action: { width: 88, alignItems: 'center', justifyContent: 'center', gap: 4 },
   actionText: { fontSize: 12, fontWeight: '700' },
 });

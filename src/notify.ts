@@ -4,6 +4,7 @@ import { getCard, type Card } from './cards';
 import { log } from './db/log';
 import { formatDate } from './lib/dates';
 import { typeMeta } from './theme';
+import { notificationsOn } from './settings';
 
 /** Уведомления «карточка готова» и «разобрать не удалось». */
 export const READY_CHANNEL = 'ready';
@@ -26,11 +27,12 @@ export async function initReadyChannel() {
 function line(c: Card): string {
   const m = typeMeta(c.type);
   const parts = [m.label.toLowerCase(), c.date_start ? formatDate(c.date_start) : null, c.place_name].filter(Boolean);
-  return `${m.icon} ${c.title ?? 'Без названия'}: ${parts.join(', ')}`;
+  return `${c.title ?? 'Без названия'}: ${parts.join(', ')}`;
 }
 
 async function show(title: string, body: string, cardId: string) {
   try {
+    if (!notificationsOn()) return;
     const perm = await Notifications.getPermissionsAsync();
     if (!perm.granted) return;
     await Notifications.scheduleNotificationAsync({
@@ -58,6 +60,7 @@ export async function notifyFailed(cardId: string, reason: string) {
 
 export async function notifyInfo(title: string, body: string) {
   try {
+    if (!notificationsOn()) return;
     const perm = await Notifications.getPermissionsAsync();
     if (!perm.granted) return;
     await Notifications.scheduleNotificationAsync({
