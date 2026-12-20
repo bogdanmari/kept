@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { Alert, Image, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Icon, typeIconName } from './Icon';
@@ -114,17 +114,40 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
   const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
   const m = typeMeta(card.type);
 
-  const row = (
-    <Pressable
-      onPress={() => {
-        // Открытую строку нажатие сначала закрывает
-        if (x.value < -4) close();
-        else onPress();
-      }}
-      onLongPress={onLongPress}
-      delayLongPress={350}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed || selected ? c.surface : c.bg }]}
-    >
+  const retry = () => {
+    retryCard(card.id);
+    toast({ text: 'Пробую ещё раз' });
+  };
+  const tapRow = () => {
+    // Открытую строку нажатие сначала закрывает
+    if (x.value < -4) close();
+    else onPress();
+  };
+  const swipeMode = swipe && !selecting;
+  // В смахиваемой строке нажатия ловит тот же обработчик жестов, что и смахивание:
+  // обычный Pressable внутри него на Android нажатий не получал (карточка из списка не открывалась).
+  const [pressed, setPressed] = useState(false);
+  const retryTap = Gesture.Tap().runOnJS(true).onEnd((_e, ok) => {
+    if (ok) retry();
+  });
+  const tap = Gesture.Tap()
+    .runOnJS(true)
+    .maxDuration(600)
+    .maxDistance(12)
+    .requireExternalGestureToFail(retryTap)
+    .onBegin(() => setPressed(true))
+    .onFinalize(() => setPressed(false))
+    .onEnd((_e, ok) => {
+      if (ok) tapRow();
+    });
+  const long = Gesture.LongPress()
+    .runOnJS(true)
+    .minDuration(350)
+    .onStart(() => onLongPress?.());
+  const press = Gesture.Exclusive(long, tap);
+
+  const content = (
+    <>
       {selecting ? (
         <View style={[styles.check, selected ? { backgroundColor: c.text, borderColor: c.text } : { borderColor: c.line }]}>
           {selected ? <Icon name="check" size={14} stroke={3} color={c.lime} /> : null}
@@ -156,24 +179,37 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
           </View>
         </View>
         {failed ? (
-          <Pressable
-            hitSlop={10}
-            onPress={() => {
-              retryCard(card.id);
-              toast({ text: 'Пробую ещё раз' });
-            }}
-            style={[styles.retry, { borderColor: c.line }]}
-          >
-            <Icon name="refresh" size={17} />
-          </Pressable>
+          swipeMode ? (
+            <GestureDetector gesture={retryTap}>
+              <View hitSlop={10} style={[styles.retry, { borderColor: c.line }]}>
+                <Icon name="refresh" size={17} />
+              </View>
+            </GestureDetector>
+          ) : (
+            <Pressable hitSlop={10} onPress={retry} style={[styles.retry, { borderColor: c.line }]}>
+              <Icon name="refresh" size={17} />
+            </Pressable>
+          )
         ) : null}
       </View>
+    </>
+  );
+  const row = swipeMode ? (
+    <View style={[styles.row, { backgroundColor: pressed || selected ? c.surface : c.bg }]}>{content}</View>
+  ) : (
+    <Pressable
+      onPress={tapRow}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      style={({ pressed: p }) => [styles.row, { backgroundColor: p || selected ? c.surface : c.bg }]}
+    >
+      {content}
     </Pressable>
   );
-  if (!swipe || selecting) return row;
+  if (!swipeMode) return row;
   const archived = !!card.archived_at;
   return (
-    <SwipeRow x={x}
+    <SwipeRow x={x} press={press}
       actions={
         <View style={styles.actions}>
           <Pressable
@@ -210,7 +246,7 @@ const ACTIONS_W = 176;
 /** Смахивание строки влево. Срабатывает только на явно горизонтальный жест:
  * если палец пошёл вертикально, жест сразу сдаётся и не мешает прокрутке списка
  * (раньше смахивание перехватывало быструю прокрутку, и список «упирался»). */
-function SwipeRow({ x, actions, children }: { x: SharedValue<number>; actions: React.ReactNode; children: React.ReactNode }) {
+function SwipeRow({ x, press, actions, children }: { x: SharedValue<number>; press: ReturnType<typeof Gesture.Exclusive>; actions: React.ReactNode; children: React.ReactNode }) {
   const start = useSharedValue(0);
   const pan = Gesture.Pan()
     .activeOffsetX([-18, 18])
@@ -234,7 +270,7 @@ function SwipeRow({ x, actions, children }: { x: SharedValue<number>; actions: R
   return (
     <View style={{ height: ROW_HEIGHT, overflow: 'hidden' }}>
       <Animated.View style={[styles.behind, back]}>{actions}</Animated.View>
-      <GestureDetector gesture={pan}>
+      <GestureDetector gesture={Gesture.Race(pan, press)}>
         <Animated.View style={front}>{children}</Animated.View>
       </GestureDetector>
     </View>

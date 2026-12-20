@@ -256,6 +256,24 @@ if tap(r'^Все$', 2, required=False):
         if find(r'Все карточки|Inception|Начало') is None:
             note('after back from card in list: list not visible')
         note(f'back response check took {time.time()-t0:.1f}s')
+        # долгое нажатие включает выбор
+        row = find(r'Inception|Начало|Posmotret')
+        if row is not None:
+            a, b, c, d = bounds(row)
+            swipe((a + c) // 2, (b + d) // 2, (a + c) // 2, (b + d) // 2, 900, 1.5)
+            shot('list-long-press')
+            if find(r'Выбрано') is None:
+                note('long press did not start selection')
+            key(4, 1.5)
+        # смахивание влево показывает «В архив» и «Удалить»
+        row = find(r'Inception|Начало|Posmotret')
+        if row is not None:
+            a, b, c, d = bounds(row)
+            swipe(int(W * 0.8), (b + d) // 2, int(W * 0.35), (b + d) // 2, 300, 1.5)
+            shot('list-swipe')
+            if find(r'^Удалить$') is None:
+                note('swipe did not reveal actions')
+            tap_xy(int(W * 0.3), (b + d) // 2, 1)
         # второе открытие и стрелка «назад» в шапке
         row = find(r'Inception|Начало|Разбираю|фильм')
         if row is not None:
