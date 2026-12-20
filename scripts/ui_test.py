@@ -19,6 +19,7 @@ def sh(*a, check=False):
 
 
 def shot(name):
+    dismiss_system()
     step[0] += 1
     try:
         ns = nodes()
@@ -62,6 +63,20 @@ def find(pattern, attr=('text', 'content-desc'), ns=None):
     return None
 
 
+def dismiss_system():
+    """Эмулятор в CI иногда показывает «… isn't responding» про чужие приложения — закрываем."""
+    for _ in range(3):
+        ns = nodes()
+        if not any("isn't responding" in (n.get('text') or '') for n in ns):
+            return
+        w = find(r'^(Wait|Close app)$', ns=ns)
+        if w is None:
+            return
+        a, b, c, d = bounds(w)
+        sh('shell', 'input', 'tap', str((a + c) // 2), str((b + d) // 2))
+        time.sleep(1.5)
+
+
 def tap_xy(x, y, wait=1.2):
     sh('shell', 'input', 'tap', str(x), str(y))
     time.sleep(wait)
@@ -103,11 +118,15 @@ def top_activity_is_kept():
 
 
 W, H = size()
+time.sleep(25)
+dismiss_system()
+sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
 for p in ['POST_NOTIFICATIONS', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'RECORD_AUDIO', 'CAMERA']:
     sh('shell', 'pm', 'grant', PKG, f'android.permission.{p}')
 sh('logcat', '-c')
 sh('shell', 'am', 'start', '-n', f'{PKG}/.MainActivity')
 time.sleep(20)
+dismiss_system()
 shot('launch')
 tap(r'^позже$', required=False)
 time.sleep(1)
