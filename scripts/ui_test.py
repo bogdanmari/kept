@@ -177,7 +177,8 @@ else:
         shot('chat-plus-sheet')
         if find(r'Фото из галереи') is None:
             note('plus sheet did not open')
-        key(4, 1.2)
+        else:
+            key(4, 1.2)
     # отправить сообщение — получится карточка
     f6 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
     if f6 is not None:
