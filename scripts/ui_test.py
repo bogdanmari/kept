@@ -133,7 +133,11 @@ time.sleep(1)
 shot('home-empty')
 
 # --- Чат: свайп вправо открывает чат слева
-swipe(int(W * 0.2), int(H * 0.6), int(W * 0.85), int(H * 0.6), 350)
+for attempt in range(4):
+    swipe(int(W * 0.2), int(H * 0.6), int(W * 0.85), int(H * 0.6), 350, 2)
+    if find(r'^Чат$') is not None:
+        break
+    note(f'chat swipe attempt {attempt + 1} did not open chat')
 shot('chat-empty')
 field = find(r'Сохрани или спроси', attr=('text', 'hint'))
 if field is None:
