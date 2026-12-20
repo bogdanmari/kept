@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { archiveWithUndo, deleteWithUndo } from '../actions';
@@ -32,16 +32,20 @@ export function useSelection(visibleIds: string[]): Selection {
       }),
     [],
   );
-  const all = useCallback(() => setIds(new Set(visibleIds)), [visibleIds]);
+  // Список берём через ref: новый массив на каждой отрисовке не должен менять сам выбор
+  const visible = useRef(visibleIds);
+  visible.current = visibleIds;
+  const key = visibleIds.join(',');
+  const all = useCallback(() => setIds(new Set(visible.current)), []);
   // Карточки, которых больше нет в списке (удалили, перенесли), из выбора убираются
   useEffect(() => {
     setIds((s) => {
       if (!s) return s;
-      const vis = new Set(visibleIds);
+      const vis = new Set(visible.current);
       const n = new Set([...s].filter((x) => vis.has(x)));
       return n.size === s.size ? s : n.size ? n : null;
     });
-  }, [visibleIds]);
+  }, [key]);
   // Системная «назад» сначала выключает выбор
   useEffect(() => {
     if (!ids) return;

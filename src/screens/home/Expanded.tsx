@@ -296,11 +296,12 @@ function Cards({ q, type, space, onOpen, onSel }: { q: string; type: string | nu
         : null,
     [q, type, space],
   );
-  const scoped = found && space && space !== 'archive' ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found;
-  const data: Card[] = scoped ?? (type ? all.filter((x) => x.type === type) : all);
+  const scoped = useMemo(() => (found && space && space !== 'archive' ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found), [found, space]);
+  const data: Card[] = useMemo(() => scoped ?? (type ? all.filter((x) => x.type === type) : all), [scoped, type, all]);
   const ids = useMemo(() => data.map((x) => x.id), [data]);
   const sel = useSelection(ids);
-  useEffect(() => onSel(sel.on ? sel : null), [sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Шапку «Выбрано N» меняем только когда выбор правда поменялся (иначе бесконечная перерисовка)
+  useEffect(() => onSel(sel.on ? sel : null), [sel.on, sel.ids]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onSel(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <View style={{ flex: 1 }}>
