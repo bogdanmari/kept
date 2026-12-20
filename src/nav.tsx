@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { ShareIntent } from 'expo-share-intent';
+import type { ChatContext } from './chat';
 
 export type Space = 'want' | 'calendar' | 'map' | 'archive';
 
@@ -12,6 +13,7 @@ export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'journal' }
   | { name: 'photo'; cardId: string }
   | { name: 'ask' }
+  | { name: 'chat'; context?: ChatContext | null }
 );
 
 let seq = 0;

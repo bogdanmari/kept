@@ -95,7 +95,7 @@ export function CalendarScreen({ embedded, bare }: { embedded?: boolean; bare?: 
       <FlatList
         data={dayCards}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={{ paddingBottom: embedded ? 190 : bare ? 130 : 120 }}
+        contentContainerStyle={{ paddingBottom: embedded ? 190 : bare ? 60 : 120 }}
         ListHeaderComponent={<SectionTitle>{formatDate(selected)}</SectionTitle>}
         renderItem={({ item }) => <CardRow card={item} swipe={!embedded} onPress={() => nav.push({ name: 'card', id: item.id })} />}
         ListEmptyComponent={

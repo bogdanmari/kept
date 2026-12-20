@@ -1,7 +1,7 @@
 import { FlatList, View } from 'react-native';
 import { Text } from '../components/Text';
 import { searchCards } from '../cards';
-import { CardRow } from '../components/CardRow';
+import { CardRow, ROW_HEIGHT } from '../components/CardRow';
 import { Empty, Header, IconButton } from '../components/ui';
 import { useLive } from '../hooks';
 import { useNav } from '../nav';
@@ -17,9 +17,11 @@ export function ArchiveScreen({ bare }: { bare?: boolean } = {}) {
       <FlatList
         data={cards}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={{ paddingBottom: bare ? 130 : 60, paddingTop: bare ? 10 : 0 }}
+        contentContainerStyle={{ paddingBottom: 60 }}
+        getItemLayout={(_, i) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * i, index: i })}
+        windowSize={11}
         renderItem={({ item }) => <CardRow card={item} onPress={() => nav.push({ name: 'card', id: item.id })} />}
-        ListHeaderComponent={cards.length ? <Text style={{ color: c.textDim, marginHorizontal: 16, marginBottom: 6 }}>Смахни карточку влево, чтобы вернуть или удалить.</Text> : undefined}
+        ListFooterComponent={cards.length ? <Text style={{ color: c.textDim, textAlign: 'center', marginTop: 16, fontSize: 12 }}>Смахни карточку влево, чтобы вернуть или удалить.</Text> : undefined}
         ListEmptyComponent={<Empty icon="archive" title="Архив пуст" />}
       />
     </View>

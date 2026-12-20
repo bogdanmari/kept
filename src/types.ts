@@ -148,3 +148,15 @@ export function removeTypeField(typeId: string, key: string) {
 export function invalidateTypes() {
   cache = null;
 }
+
+/** Удаляет свою (не встроенную) категорию, если в ней нет карточек. */
+export function deleteType(typeId: string): boolean {
+  const t = allTypes().find((x) => x.id === typeId);
+  if (!t || t.builtin) return false;
+  const n = db().getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM cards WHERE type = ?', typeId)?.n ?? 0;
+  if (n > 0) return false;
+  db().runSync('DELETE FROM card_types WHERE id = ? AND builtin = 0', typeId);
+  cache = null;
+  notifyChange();
+  return true;
+}

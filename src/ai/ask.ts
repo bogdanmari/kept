@@ -28,6 +28,7 @@ action.summary: что будет сделано, одной фразой («У�
   schema: {
     type: 'object',
     properties: {
+      intent: { type: 'string', enum: ['ask', 'save'], description: 'ask — вопрос или команда; save — просто запомнить (только когда это просят решить)' },
       question: str('Вопрос человека (расшифровка, если голосом)'),
       answer: str('Короткий ответ'),
       card_ids: { type: 'array', items: { type: 'string' }, maxItems: 6 },

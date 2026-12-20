@@ -8,6 +8,7 @@ import { Text, TextInput } from '../../components/Text';
 import { Chip, Empty, IconButton, Logo, SectionTitle } from '../../components/ui';
 import { useLive } from '../../hooks';
 import { useNav } from '../../nav';
+import { sendChat } from '../../chat';
 import { useColors } from '../../theme';
 import { allTypes } from '../../types';
 import { VIEWS } from '../../views/configs';
@@ -19,7 +20,7 @@ const TOP_TYPES = 5;
 /** Кнопка «Все» под недавними, с отступом. */
 const MORE_H = 62;
 /** Место под нижней плашкой голоса и точками экранов. */
-const BAR_H = 100;
+const BAR_H = 52;
 
 function todayLine(): string {
   const s = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -183,7 +184,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
             <Empty
               icon="spark"
               title="Пока пусто"
-              text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept. Или нажми «+» внизу.'}
+              text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept. Или свайпни влево и напиши в чат.'}
             />
           )}
         </View>
@@ -229,9 +230,6 @@ function SearchView({ onClose }: { onClose: () => void }) {
           autoCorrect={false}
         />
         {q ? <IconButton icon="close" size={16} onPress={() => setQ('')} /> : null}
-        <Pressable onPress={() => nav.push({ name: 'ask' })} style={({ pressed }) => [styles.searchMic, { backgroundColor: c.text, opacity: pressed ? 0.8 : 1 }]}>
-          <Icon name="mic" size={18} color={c.lime} />
-        </Pressable>
       </View>
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.filters}>
@@ -242,6 +240,7 @@ function SearchView({ onClose }: { onClose: () => void }) {
           ))}
         </ScrollView>
       </View>
+      {active ? <SectionTitle>Найдено · {results.length}</SectionTitle> : null}
       <FlatList
         data={results}
         keyExtractor={(x) => x.id}
@@ -249,14 +248,33 @@ function SearchView({ onClose }: { onClose: () => void }) {
         keyboardDismissMode="on-drag"
         initialNumToRender={12}
         contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
-        ListHeaderComponent={active ? <SectionTitle>Найдено · {results.length}</SectionTitle> : undefined}
+        getItemLayout={(_, i) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * i, index: i })}
+        windowSize={11}
+        maxToRenderPerBatch={16}
+        ListFooterComponent={
+          q.trim() ? (
+            <Pressable
+              onPress={() => {
+                void sendChat({ text: q.trim(), forceAsk: true });
+                nav.push({ name: 'chat' });
+              }}
+              style={({ pressed }) => [styles.askRow, { backgroundColor: c.surface, opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Icon name="chat" size={18} color={c.text} />
+              <Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: '600' }} numberOfLines={2}>
+                Спросить Kept: «{q.trim()}»
+              </Text>
+              <Icon name="arrow" size={16} stroke={2.4} color={c.text} />
+            </Pressable>
+          ) : undefined
+        }
         renderItem={({ item }) => <CardRow card={item} onPress={() => nav.push({ name: 'card', id: item.id })} />}
         ListEmptyComponent={
           active ? (
             <Empty icon="search" title="Ничего не нашлось" text="Ищу по началу слов в названии, тексте оригинала и полях." />
           ) : (
             <Text style={{ color: c.textDim, fontSize: 15, paddingHorizontal: 22, paddingTop: 18, lineHeight: 21 }}>
-              Начни печатать: название, место, человека или слово из заметки. Спросить своими словами можно голосом внизу главной.
+              Начни печатать: название, место, человека или слово из заметки. А чтобы спросить своими словами, нажми «Спросить Kept» под результатами.
             </Text>
           )
         }
@@ -277,6 +295,7 @@ const styles = StyleSheet.create({
   sqMore: { width: 84, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 4 },
   sqNum: { fontSize: 30, fontWeight: '800', letterSpacing: -1.5, lineHeight: 32 },
   filters: { gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
+  askRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 18 },
   searchMic: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 25, borderWidth: 1.5, marginHorizontal: 20, marginTop: 12 },
 });

@@ -86,8 +86,16 @@ export async function runAction(a: Action): Promise<string> {
 const MAX_CARDS = 300;
 
 /** Вопрос к своим карточкам: один запрос к ИИ. Голос + короткий список карточек. */
-export async function askMemory(input: { audioUri?: string | null; text?: string | null }, history: QA[]): Promise<QA & { cards: Card[] }> {
+export async function askMemory(
+  input: { audioUri?: string | null; text?: string | null },
+  history: QA[],
+  opts: { scope?: string[] | null; decide?: boolean } = {},
+): Promise<QA & { cards: Card[]; intent: 'ask' | 'save' }> {
   let cards = allCards(true).sort((a, b) => Number(!!a.archived_at) - Number(!!b.archived_at));
+  if (opts.scope?.length) {
+    const s = new Set(opts.scope);
+    cards = cards.filter((c) => s.has(c.id));
+  }
   if (cards.length > MAX_CARDS && input.text) {
     const found = searchCards(input.text, { archived: null, types: [], period: 'all' });
     const seen = new Set(found.map((c) => c.id));
@@ -96,6 +104,10 @@ export async function askMemory(input: { audioUri?: string | null; text?: string
   cards = cards.slice(0, MAX_CARDS);
   const lines = [
     history.length ? `Разговор до этого:\n${history.map((h) => `— ${h.question}\n— ${h.answer}`).join('\n')}` : null,
+    opts.decide
+      ? 'Сначала реши intent: save, если человек просто диктует, что запомнить (мысль, место, фильм, покупку, заметку); ask, если это вопрос или просьба что-то найти или сделать с карточками. Если save — answer и card_ids пустые, action none, но question (расшифровку) заполни.'
+      : null,
+    opts.scope?.length ? 'Вопрос задан внутри раздела: отвечай только по карточкам ниже.' : null,
     input.text ? `Вопрос: ${input.text}` : 'Вопрос задан голосом, аудио ниже.',
     `Карточки (${cards.length}):\n${cards.map(cardLine).join('\n') || '(пока ничего не сохранено)'}`,
   ].filter(Boolean);
@@ -103,10 +115,10 @@ export async function askMemory(input: { audioUri?: string | null; text?: string
   if (input.audioUri) parts.push({ kind: 'media', mime: 'audio/mp4', base64: await new File(input.audioUri).base64(), label: 'question' });
   const p = await provider();
   const r = await p.classify({ parts, context: todayContext(), types: allTypes() }, ASK);
-  const j = r.json as { question?: string; answer?: string; card_ids?: string[]; action?: unknown };
+  const j = r.json as { question?: string; answer?: string; card_ids?: string[]; action?: unknown; intent?: string };
   const action = parseAction(j.action);
   const ids = (Array.isArray(j.card_ids) ? j.card_ids : []).filter((id) => typeof id === 'string');
   const found = ids.map((id) => getCard(id)).filter((c): c is Card => !!c);
   log('ai', `Вопрос: ${j.question ?? input.text ?? ''}`, { answer: j.answer, ids, action, model: r.model });
-  return { question: j.question || input.text || '…', answer: j.answer || 'Не получилось ответить.', cardIds: found.map((c) => c.id), cards: found, action };
+  return { question: j.question || input.text || '…', answer: j.answer || 'Не получилось ответить.', cardIds: found.map((c) => c.id), cards: found, action, intent: opts.decide && j.intent === 'save' ? 'save' : 'ask' };
 }

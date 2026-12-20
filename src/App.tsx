@@ -16,6 +16,7 @@ import { currentCoords } from './location';
 import { ensurePermission, initNotifications } from './reminders';
 import { initReadyChannel } from './notify';
 import { AskScreen } from './screens/AskScreen';
+import { ChatScreen } from './screens/ChatScreen';
 import { PhotoScreen } from './screens/PhotoScreen';
 import { ArchiveScreen } from './screens/ArchiveScreen';
 import { CalendarScreen } from './screens/CalendarScreen';
@@ -112,6 +113,7 @@ function Shell() {
             {o.name === 'journal' && <JournalScreen />}
             {o.name === 'photo' && <PhotoScreen cardId={o.cardId} />}
             {o.name === 'ask' && <AskScreen />}
+            {o.name === 'chat' && <ChatScreen context={o.context} onClose={nav.pop} />}
           </ErrorBoundary>
         </OverlayFrame>
       ))}

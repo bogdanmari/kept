@@ -60,7 +60,7 @@ export function WantScreen({ embedded, bare }: { embedded?: boolean; bare?: bool
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={{ paddingBottom: embedded ? 190 : bare ? 130 : 120 }}
+        contentContainerStyle={{ paddingBottom: embedded ? 190 : bare ? 60 : 120 }}
         renderSectionHeader={({ section }) => <SectionTitle>{section.title}</SectionTitle>}
         stickySectionHeadersEnabled={false}
         renderItem={({ item }) => (

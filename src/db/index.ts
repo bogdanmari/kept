@@ -115,6 +115,25 @@ const MIGRATIONS: string[] = [
   ALTER TABLE originals ADD COLUMN lat REAL;
   ALTER TABLE originals ADD COLUMN lon REAL;
   `,
+  `
+  CREATE TABLE IF NOT EXISTS chat (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    text TEXT,
+    files TEXT NOT NULL DEFAULT '[]',
+    audio_path TEXT,
+    kind TEXT NOT NULL DEFAULT 'pending',
+    card_ids TEXT NOT NULL DEFAULT '[]',
+    question TEXT,
+    answer TEXT,
+    answer_ids TEXT NOT NULL DEFAULT '[]',
+    action TEXT,
+    action_result TEXT,
+    error TEXT,
+    context TEXT
+  );
+  CREATE INDEX IF NOT EXISTS chat_time ON chat(created_at);
+  `,
 ];
 
 export function db(): SQLite.SQLiteDatabase {

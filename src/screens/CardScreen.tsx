@@ -290,7 +290,16 @@ export function CardScreen({ id, embedded, onClose }: { id: string; embedded?: b
           <IconButton label="✕" onPress={close} />
         </View>
       ) : (
-        <Header title="" left={<IconButton label="←" onPress={close} />} right={<IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />} />
+        <Header
+          title=""
+          left={<IconButton label="←" onPress={close} />}
+          right={
+            <>
+              <IconButton icon="chat" size={20} onPress={() => nav.push({ name: 'chat', context: { label: `${m.label} · ${card.title ?? 'без названия'}`, cardIds: [card.id] } })} />
+              <IconButton label={card.archived_at ? '↩︎' : '🗄'} onPress={toggleArchive} />
+            </>
+          }
+        />
       )}
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
         {img ? (

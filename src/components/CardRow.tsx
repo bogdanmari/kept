@@ -44,7 +44,7 @@ export function Thumb({ card, size = 48 }: { card: Card; size?: number }) {
   const m = typeMeta(card.type);
   const img = typeof card.props.image === 'string' ? card.props.image : null;
   const box = { width: size, height: size, borderRadius: size * 0.27, backgroundColor: c.surface, overflow: 'hidden' as const, alignItems: 'center' as const, justifyContent: 'center' as const };
-  if (img) return <Image source={{ uri: img }} style={box} />;
+  if (img) return <Image source={{ uri: img }} resizeMethod="resize" fadeDuration={0} style={box} />;
   if (card.state === 'pending' && !card.type) {
     return (
       <View style={box}>
