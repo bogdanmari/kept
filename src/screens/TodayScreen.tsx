@@ -37,7 +37,7 @@ function todayLine(): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** «Сегодня»: что впереди, что вспомнить, что рядом и что было в этот день. */
+/** «Лента»: что впереди, что вспомнить, что рядом и что было в этот день. */
 export function TodayScreen() {
   const c = useColors();
   const nav = useNav();
@@ -92,7 +92,7 @@ export function TodayScreen() {
         <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '600' }}>{todayLine()}</Text>
         <Logo size={17} dim ring={false} />
       </View>
-      <Text style={[styles.title, { color: c.text }]}>Сегодня</Text>
+      <Text style={[styles.title, { color: c.text }]}>Лента</Text>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 70 }}>
         {sections.length ? (
           sections.map((s) => (
@@ -107,7 +107,7 @@ export function TodayScreen() {
             </View>
           ))
         ) : (
-          <Empty icon="today" title="Сегодня тихо" text="Здесь появятся ближайшие события, места рядом и то, что ты сохранял давно." />
+          <Empty icon="today" title="В ленте пока тихо" text="Здесь появятся ближайшие события, места рядом и то, что ты сохранял давно." />
         )}
       </ScrollView>
     </View>

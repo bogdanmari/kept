@@ -10,7 +10,7 @@ import { HomeMain } from './home/HomeMain';
 import type { Ex } from './home/shared';
 import { TodayScreen } from './TodayScreen';
 
-/** Слева чат, в центре главная, справа «Сегодня». */
+/** Слева чат, в центре главная, справа «Лента». */
 const PAGES: { id: 'chat' | 'home' | 'today'; icon: IconName | 'dot' }[] = [
   { id: 'chat', icon: 'chat' },
   { id: 'home', icon: 'dot' },
