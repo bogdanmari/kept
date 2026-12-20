@@ -11,6 +11,9 @@ concurrency:
   group: ui-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   ui:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ui-test]')
@@ -53,6 +56,13 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/release/app-release.apk
             python3 scripts/ui_test.py
+      - name: Publish screenshots (pre-release, not latest)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ui-test --yes --cleanup-tag || true
+          gh release create ui-test ui-shots/* --target "${{ github.sha }}" --prerelease --latest=false --title "UI test ${{ github.sha }}" --notes "Скриншоты прогона на эмуляторе"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

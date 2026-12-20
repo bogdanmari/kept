@@ -20,6 +20,12 @@ def sh(*a, check=False):
 
 def shot(name):
     step[0] += 1
+    try:
+        ns = nodes()
+        texts = [n.get('text') or n.get('content-desc') for n in ns if (n.get('text') or n.get('content-desc'))]
+        print(f'  [{name}] nodes={len(ns)} texts={texts[:25]}', flush=True)
+    except Exception as e:  # noqa
+        print('  dump error', e, flush=True)
     path = f'{OUT}/{step[0]:02d}-{name}.png'
     with open(path, 'wb') as f:
         f.write(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)
