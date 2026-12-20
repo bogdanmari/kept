@@ -186,14 +186,22 @@ else:
         tap_xy((a + c) // 2, (b + d) // 2, 2)
         text('Posmotret film Inception')
         time.sleep(0.8)
-        tap_xy(c + 60, (b + d) // 2, 3)
+        f7 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+        if f7 is not None:
+            a, b, c, d = bounds(f7)
+        tap_xy(c + 60, d - 55, 3)  # кнопка «отправить» справа внизу строки
         shot('chat-sent')
         time.sleep(12)
         key(4, 1)
         shot('chat-after-ai')
 
 # --- Карточка из чата: открыть и выйти
-if tap(r'Inception|Начало|Разбираю|Без названия|фильм', required=False):
+chip = next((n for n in nodes() if re.search(r'Inception|Начало|Разбираю|Без названия', n.get('text') or '') and not (n.get('text') or '').startswith('Posmotret') and not (n.get('class') or '').endswith('EditText')), None)
+if chip is None:
+    note('no card chip in chat after send')
+else:
+    a, b, c, d = bounds(chip)
+    tap_xy((a + c) // 2, (b + d) // 2, 1.5)
     time.sleep(1.5)
     shot('card-from-chat')
     key(4, 2)
