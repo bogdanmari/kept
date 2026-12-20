@@ -283,6 +283,7 @@ export function CardScreen({ id, embedded, onClose, draft }: { id: string; embed
   const scrollY = useRef(0);
   const pull = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    console.log('[card] open', id, card ? card.state : 'missing');
     setOpenCard(id);
     return () => setOpenCard(null);
   }, [id]);

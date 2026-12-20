@@ -17,6 +17,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
 
   componentDidCatch(error: Error, info: { componentStack?: string | null }) {
     log('error', `Экран упал: ${error.message}`, `${error.stack ?? ''}\n${info.componentStack ?? ''}`);
+    console.error('[screen crash]', error.message);
   }
 
   render() {

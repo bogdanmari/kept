@@ -34,9 +34,13 @@ const Ctx = createContext<Nav | null>(null);
 
 export function NavProvider({ children }: { children: ReactNode }) {
   const [stack, setStack] = useState<Overlay[]>([]);
-  const push = useCallback((o: Overlay) => setStack((s) => [...s, withKey(o)]), []);
+  const push = useCallback((o: Overlay) => {
+    console.log('[nav] push', o.name); // видно в журнале Android (logcat), помогает ловить «зависания»
+    setStack((s) => [...s, withKey(o)]);
+  }, []);
     // Уходящий экран ещё ~200 мс доигрывает анимацию, потом убирается
   const pop = useCallback(() => {
+    console.log('[nav] pop');
     setStack((s) => {
       const i = s.map((o) => !o.leaving).lastIndexOf(true);
       if (i < 0) return s;

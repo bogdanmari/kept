@@ -227,6 +227,18 @@ for name in ['Галерея', 'Люди', 'Чек']:
             shot(f'space-{name}')
             key(4, 2)
 shot('home-after-spaces')
+# Карточка из «Недавнего» на главной
+row = find(r'Inception|Начало|Posmotret')
+if row is not None:
+    a, b, c, d = bounds(row)
+    tap_xy((a + c) // 2, (b + d) // 2, 1)
+    shot('card-from-home-1s')
+    time.sleep(3)
+    shot('card-from-home-4s')
+    key(4, 2)
+    shot('card-from-home-back')
+else:
+    note('no recent row on home')
 if tap(r'^Все$', 2, required=False):
     ns = nodes()
     shot('all-cards')
@@ -234,7 +246,9 @@ if tap(r'^Все$', 2, required=False):
     row = find(r'Inception|Начало|Разбираю|фильм', ns=ns)
     if row is not None:
         a, b, c, d = bounds(row)
-        tap_xy((a + c) // 2, (b + d) // 2, 2.5)
+        tap_xy((a + c) // 2, (b + d) // 2, 1)
+        shot('card-from-list-1s')
+        time.sleep(3)
         shot('card-from-list')
         t0 = time.time()
         key(4, 2)
@@ -252,6 +266,8 @@ if tap(r'^Все$', 2, required=False):
     else:
         note('card row not found in all-cards')
     key(4, 1.5)
+    if find(r'^Все$') is None and find(r'Пространства') is None:
+        key(4, 1.5)
 
 # Лента справа
 swipe(int(W * 0.8), int(H * 0.6), int(W * 0.15), int(H * 0.6), 350)
@@ -259,7 +275,7 @@ shot('feed')
 
 if not top_activity_is_kept():
     note('Kept is not in foreground at the end (crash?)')
-log = sh('logcat', '-d', '-v', 'brief', 'ReactNativeJS:V', 'AndroidRuntime:E', '*:S')
+log = sh('logcat', '-d', '-v', 'time', 'ReactNativeJS:V', 'ReactNative:V', 'AndroidRuntime:E', '*:S')
 open(f'{OUT}/logcat.txt', 'w').write(log)
 open(f'{OUT}/notes.txt', 'w').write('\n'.join(notes) + '\n')
 print('\n'.join(notes))
