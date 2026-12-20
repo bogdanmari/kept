@@ -20,7 +20,7 @@ import { applyView } from '../views/engine';
 import { CardScreen } from './CardScreen';
 
 
-export function MapScreen() {
+export function MapScreen({ bare }: { bare?: boolean } = {}) {
   const c = useColors();
   const nav = useNav();
   const insets = useSafeAreaInsets();
@@ -71,7 +71,7 @@ export function MapScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Карта" small left={<IconButton label="←" onPress={nav.pop} />} />
+      {bare ? <View style={{ height: 10 }} /> : <Header title="Карта" small left={<IconButton label="←" onPress={nav.pop} />} />}
       <View style={{ flex: 1 }}>
         <Map
           style={{ flex: 1 }}

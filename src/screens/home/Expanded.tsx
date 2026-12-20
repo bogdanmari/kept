@@ -8,17 +8,22 @@ import { TextInput } from '../../components/Text';
 import { Text } from '../../components/Text';
 import { Empty, IconButton, Logo } from '../../components/ui';
 import { useLive } from '../../hooks';
-import { useNav } from '../../nav';
+import { useNav, type Space } from '../../nav';
 import { useColors } from '../../theme';
 import { allTypes, getType } from '../../types';
 import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
+import { ArchiveScreen } from '../ArchiveScreen';
+import { CalendarScreen } from '../CalendarScreen';
+import { MapScreen } from '../MapScreen';
+import { WantScreen } from '../WantScreen';
 import { cardsWord, SPACES, Tile, type Ex } from './shared';
 
 function titleOf(ex: Ex): string {
   if (ex.kind === 'cats') return 'Категории';
   if (ex.kind === 'spaces') return 'Пространства';
   if (ex.kind === 'recent') return 'Все карточки';
+  if (ex.kind === 'space') return SPACES.find((s) => s.id === ex.id)?.title ?? '';
   return getType(ex.id).plural;
 }
 
@@ -69,14 +74,16 @@ export function Expanded({ stack, fromY, closing, onBack, onPush, onClosed }: {
           </Text>
           <Logo size={17} dim />
         </View>
-        <Body key={stack.length + ex.kind + (ex.kind === 'type' ? ex.id : '')} ex={ex} onPush={onPush} />
+        <Body key={stack.length + ex.kind + (ex.kind === 'type' || ex.kind === 'space' ? ex.id : '')} ex={ex} onPush={onPush} />
       </Animated.View>
+      {ex.kind === 'space' && ex.id === 'map' ? null : (
       <Pressable
         onPress={() => nav.push({ name: 'ask' })}
         style={({ pressed }) => [styles.fab, { bottom: insets.bottom + 24, backgroundColor: c.lime, opacity: pressed ? 0.8 : 1 }]}
       >
         <Icon name="mic" size={26} stroke={2.2} color={c.limeText} />
       </Pressable>
+      )}
     </Animated.View>
   );
 }
@@ -106,13 +113,21 @@ function Body({ ex, onPush }: { ex: Ex; onPush: (e: Ex) => void }) {
     </View>
   );
 
+  if (ex.kind === 'space') {
+    return (
+      <Animated.View style={{ flex: 1, opacity: fade }}>
+        {ex.id === 'want' ? <WantScreen bare /> : ex.id === 'calendar' ? <CalendarScreen bare /> : ex.id === 'map' ? <MapScreen bare /> : <ArchiveScreen bare />}
+      </Animated.View>
+    );
+  }
+
   return (
     <Animated.View style={{ flex: 1, opacity: fade }}>
       {search}
       {ex.kind === 'cats' ? (
         <Categories q={q} onOpen={(id) => onPush({ kind: 'type', id })} />
       ) : ex.kind === 'spaces' ? (
-        <Spaces q={q} />
+        <Spaces q={q} onOpen={(id) => onPush({ kind: 'space', id })} />
       ) : (
         <Cards q={q} type={ex.kind === 'type' ? ex.id : null} onOpen={(id) => nav.push({ name: 'card', id })} />
       )}
@@ -161,8 +176,7 @@ function Categories({ q, onOpen }: { q: string; onOpen: (id: string) => void }) 
   return <Grid items={items} />;
 }
 
-function Spaces({ q }: { q: string }) {
-  const nav = useNav();
+function Spaces({ q, onOpen }: { q: string; onOpen: (id: Space) => void }) {
   const cards = useLive(() => allCards(true)) ?? [];
   const count = useMemo(() => {
     const active = cards.filter((x) => !x.archived_at);
@@ -174,7 +188,7 @@ function Spaces({ q }: { q: string }) {
     };
   }, [cards]);
   const items = SPACES.filter((s) => !q.trim() || norm(s.title).includes(norm(q))).map((s) => (
-    <Tile key={s.id} icon={s.icon} title={s.title} sub={`${count[s.id]} ${cardsWord(count[s.id])}`} onPress={() => nav.push({ name: 'space', space: s.id })} />
+    <Tile key={s.id} icon={s.icon} title={s.title} sub={`${count[s.id]} ${cardsWord(count[s.id])}`} onPress={() => onOpen(s.id)} />
   ));
   return <Grid items={items} />;
 }

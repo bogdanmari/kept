@@ -1,4 +1,6 @@
-import { useColorScheme } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import { useSyncExternalStore } from 'react';
+import { Appearance, useColorScheme } from 'react-native';
 
 import { getType } from './types';
 
@@ -53,6 +55,44 @@ const dark: typeof light = {
 
 export type Colors = typeof light;
 
+/** Тема из настроек: светлая, тёмная или как в системе. */
+export type ThemeMode = 'system' | 'light' | 'dark';
+const THEME_KEY = 'theme_mode';
+let mode: ThemeMode = 'system';
+try {
+  const v = SecureStore.getItem(THEME_KEY);
+  if (v === 'light' || v === 'dark') mode = v;
+} catch {}
+const subs = new Set<() => void>();
+
+function applyNative(m: ThemeMode) {
+  try {
+    Appearance.setColorScheme(m === 'system' ? 'unspecified' : m);
+  } catch {}
+}
+applyNative(mode);
+
+export function setThemeMode(m: ThemeMode) {
+  mode = m;
+  applyNative(m);
+  try {
+    SecureStore.setItem(THEME_KEY, m);
+  } catch {}
+  subs.forEach((f) => f());
+}
+
+export function useThemeMode(): ThemeMode {
+  return useSyncExternalStore(
+    (f) => {
+      subs.add(f);
+      return () => subs.delete(f);
+    },
+    () => mode,
+  );
+}
+
 export function useColors(): Colors {
-  return useColorScheme() === 'dark' ? dark : light;
+  const sys = useColorScheme();
+  const m = useThemeMode();
+  return (m === 'system' ? sys === 'dark' : m === 'dark') ? dark : light;
 }

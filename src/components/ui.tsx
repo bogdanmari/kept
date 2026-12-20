@@ -163,11 +163,24 @@ export function SectionTitle({ children, action, onAction, flush }: { children: 
 /** Логотип «Kept.»: лаймовая точка стоит на строке, как точка в конце слова. */
 export function Logo({ size = 52, color, dim }: { size?: number; color?: string; dim?: boolean }) {
   const c = useColors();
-  const d = Math.max(5, Math.round(size * 0.23));
+  // На светлом у точки тонкая чёрная обводка (снаружи, как в макете), на тёмном без неё
+  const ring = c.dark ? 0 : Math.max(1, size * 0.029);
+  const d = Math.max(5, size * 0.23) + ring * 2;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
       <Text style={{ fontSize: size, lineHeight: size * 1.02, fontWeight: '900', letterSpacing: -size * 0.065, color: color ?? (dim ? c.textDim : c.text), includeFontPadding: false }}>Kept</Text>
-      <View style={{ width: d, height: d, borderRadius: d / 2, backgroundColor: c.lime, marginLeft: size * 0.06, marginBottom: size * 0.18 }} />
+      <View
+        style={{
+          width: d,
+          height: d,
+          borderRadius: d / 2,
+          backgroundColor: c.lime,
+          borderWidth: ring,
+          borderColor: '#0A0A0A',
+          marginLeft: size * 0.077 - ring,
+          marginBottom: size * 0.18 - ring,
+        }}
+      />
     </View>
   );
 }

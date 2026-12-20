@@ -5,7 +5,7 @@ import { useColors } from '../../theme';
 import type { Space } from '../../nav';
 
 /** Раздел, который «Все» разворачивает на месте. */
-export type Ex = { kind: 'cats' } | { kind: 'type'; id: string } | { kind: 'spaces' } | { kind: 'recent' };
+export type Ex = { kind: 'cats' } | { kind: 'type'; id: string } | { kind: 'spaces' } | { kind: 'space'; id: Space } | { kind: 'recent' };
 
 export const SPACES: { id: Space; title: string; icon: IconName }[] = [
   { id: 'want', title: 'Хочу', icon: 'star' },

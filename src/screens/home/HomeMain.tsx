@@ -14,7 +14,7 @@ import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
 import { SPACES, type Ex } from './shared';
 
-const RECENT = 10;
+const RECENT = 8;
 const TOP_TYPES = 5;
 /** Высота спрятанной строки поиска над логотипом. */
 const SEARCH_H = 64;
@@ -59,7 +59,13 @@ function Label({ title, action, onAction }: { title: string; action?: string; on
 }
 
 /** Главная: спрятанный поиск, логотип, ленты категорий и пространств, недавнее. */
-export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean; onSearch: (v: boolean) => void; onExpand: (e: Ex, y: number) => void }) {
+export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
+  searching: boolean;
+  onSearch: (v: boolean) => void;
+  onExpand: (e: Ex, y: number) => void;
+  /** Пока палец на ленте, свайп экранов выключен, чтобы лента листалась сама. */
+  onRibbonTouch: (active: boolean) => void;
+}) {
   const c = useColors();
   const nav = useNav();
   const insets = useSafeAreaInsets();
@@ -68,7 +74,8 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
   const scrollY = useRef(SEARCH_H);
   const secY = useRef({ cats: 0, spaces: 0, recent: 0 });
 
-  const cards = useLive(() => allCards(false)) ?? [];
+  const everything = useLive(() => allCards(true)) ?? [];
+  const cards = useMemo(() => everything.filter((x) => !x.archived_at), [everything]);
   const counts = useLive(() => typeCounts()) ?? new Map<string, number>();
   const types = useMemo(
     () =>
@@ -78,8 +85,13 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
     [counts],
   );
   const spaceCount = useMemo(
-    () => ({ want: cards.length, calendar: applyView(cards, VIEWS.calendar).length, map: applyView(cards, VIEWS.map).length, archive: 0 }),
-    [cards],
+    () => ({
+      want: cards.length,
+      calendar: applyView(cards, VIEWS.calendar).length,
+      map: applyView(cards, VIEWS.map).length,
+      archive: everything.length - cards.length,
+    }),
+    [cards, everything],
   );
   const recent = cards.slice(0, RECENT);
 
@@ -89,14 +101,21 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
     return () => clearTimeout(t);
   }, [hideSearch]);
 
-  // Потянул вниз и отпустил: поиск открывается; не дотянул — строка снова прячется
+  // Потянул вниз: показывается строка поиска (открывается только нажатием). Наполовину — доводим до конца в ближайшую сторону.
   const onDragEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
-    if (y < SEARCH_H * 0.4) {
-      onSearch(true);
-      setTimeout(() => hideSearch(false), 250);
-    } else if (y < SEARCH_H) hideSearch();
+    if (y > 0 && y < SEARCH_H) list.current?.scrollToOffset({ offset: y < SEARCH_H / 2 ? 0 : SEARCH_H, animated: true });
   };
+  const ribbonProps = {
+    horizontal: true,
+    nestedScrollEnabled: true,
+    showsHorizontalScrollIndicator: false,
+    contentContainerStyle: styles.ribbon,
+    onTouchStart: () => onRibbonTouch(true),
+    onTouchEnd: () => onRibbonTouch(false),
+    onTouchCancel: () => onRibbonTouch(false),
+    onScrollEndDrag: () => onRibbonTouch(false),
+  } as const;
 
   const expand = (e: Ex, key: keyof typeof secY.current) => onExpand(e, Math.max(0, insets.top + secY.current[key] - scrollY.current));
   const openCard = useCallback((id: string) => nav.push({ name: 'card', id }), [nav]);
@@ -125,8 +144,8 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
 
       {types.length ? (
         <View onLayout={(e) => (secY.current.cats = e.nativeEvent.layout.y)}>
-          <Label title="Категории" action="Все →" onAction={() => expand({ kind: 'cats' }, 'cats')} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.ribbon}>
+          <Label title="Категории" />
+          <ScrollView {...ribbonProps}>
             {types.slice(0, TOP_TYPES).map((t) => (
               <RibbonChip key={t.id} icon={typeIconName(t)} label={t.plural} count={counts.get(t.id)} onPress={() => expand({ kind: 'type', id: t.id }, 'cats')} />
             ))}
@@ -136,12 +155,12 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
       ) : null}
 
       <View onLayout={(e) => (secY.current.spaces = e.nativeEvent.layout.y)}>
-        <Label title="Пространства" action="Все →" onAction={() => expand({ kind: 'spaces' }, 'spaces')} />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.ribbon}>
-          {SPACES.slice(0, 3).map((s) => (
+        <Label title="Пространства" />
+        <ScrollView {...ribbonProps}>
+          {SPACES.map((s) => (
             <Pressable
               key={s.id}
-              onPress={() => nav.push({ name: 'space', space: s.id })}
+              onPress={() => expand({ kind: 'space', id: s.id }, 'spaces')}
               style={({ pressed }) => [styles.sq, { backgroundColor: c.surface }, pressed && { opacity: 0.6 }]}
             >
               <Icon name={s.icon} size={20} color={c.text} />
@@ -163,7 +182,7 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
 
       {recent.length ? (
         <View onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>
-          <Label title="Недавнее" action={`Все ${cards.length} →`} onAction={() => expand({ kind: 'recent' }, 'recent')} />
+          <Label title="Недавнее" />
         </View>
       ) : null}
     </View>
@@ -183,9 +202,13 @@ export function HomeMain({ searching, onSearch, onExpand }: { searching: boolean
         contentContainerStyle={{ minHeight: height + SEARCH_H, paddingBottom: insets.bottom + 150 }}
         renderItem={({ item }) => <CardRow card={item} swipe={false} onPress={() => openCard(item.id)} />}
         ListFooterComponent={
-          cards.length > RECENT ? (
-            <Pressable onPress={() => expand({ kind: 'recent' }, 'recent')} style={styles.more} hitSlop={8}>
-              <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Все карточки</Text>
+          cards.length ? (
+            <Pressable
+              onPress={() => expand({ kind: 'recent' }, 'recent')}
+              style={({ pressed }) => [styles.more, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Все</Text>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: c.textDim }}>{cards.length}</Text>
               <Icon name="arrow" size={16} stroke={2.4} color={c.text} />
             </Pressable>
           ) : undefined
@@ -287,5 +310,5 @@ const styles = StyleSheet.create({
   sqMore: { width: 84, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 4 },
   sqNum: { fontSize: 30, fontWeight: '800', letterSpacing: -1.5, lineHeight: 32 },
   filters: { gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
-  more: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingVertical: 18 },
+  more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 25, borderWidth: 1.5, marginHorizontal: 20, marginTop: 18 },
 });

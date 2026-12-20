@@ -10,13 +10,14 @@ import { useLive } from '../hooks';
 import { useNav } from '../nav';
 import { pendingCount, rebuildAll, processQueue } from '../pipeline';
 import { DEFAULT_MODEL, hasBuiltInKey, loadSettings, MODEL_OPTIONS, saveSettings } from '../settings';
-import { useColors } from '../theme';
+import { setThemeMode, useColors, useThemeMode, type ThemeMode } from '../theme';
 import { useToast } from '../toast';
 
 export function SettingsScreen() {
   const c = useColors();
   const nav = useNav();
   const toast = useToast();
+  const themeMode = useThemeMode();
   const [key, setKey] = useState('');
   const [model, setModel] = useState(DEFAULT_MODEL);
   const [busy, setBusy] = useState<'export' | 'import' | null>(null);
@@ -40,6 +41,12 @@ export function SettingsScreen() {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Header title="Настройки" left={<IconButton label="←" onPress={nav.pop} />} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 22, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        <SectionTitle flush>Оформление</SectionTitle>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {([['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Как в системе']] as [ThemeMode, string][]).map(([m, label]) => (
+            <Chip key={m} label={label} active={themeMode === m} onPress={() => setThemeMode(m)} />
+          ))}
+        </View>
         <SectionTitle flush>ИИ (Gemini)</SectionTitle>
         <Text style={{ color: c.textDim, marginBottom: 10, lineHeight: 21 }}>
           {hasBuiltInKey() ? 'Ключ уже встроен в сборку. Поле ниже нужно, только чтобы заменить его.' : 'Вставь ключ Gemini API. Он хранится только на телефоне.'}

@@ -12,7 +12,7 @@ import { allTypes } from '../types';
 import { VIEWS } from '../views/configs';
 import { applyView, groupBy } from '../views/engine';
 
-export function WantScreen({ embedded }: { embedded?: boolean } = {}) {
+export function WantScreen({ embedded, bare }: { embedded?: boolean; bare?: boolean } = {}) {
   const c = useColors();
   const nav = useNav();
   const cards = useLive(() => allCards(false)) ?? [];
@@ -40,10 +40,10 @@ export function WantScreen({ embedded }: { embedded?: boolean } = {}) {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Хочу" left={embedded ? undefined : <IconButton label="←" onPress={nav.pop} />} />
+      {bare ? null : <Header title="Хочу" left={embedded ? undefined : <IconButton label="←" onPress={nav.pop} />} />}
       {cards.length > 0 ? (
         <View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 22, paddingBottom: 6 }}>
+          <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 22, paddingBottom: 6, paddingTop: bare ? 12 : 0 }}>
             <Chip label="Все" active={!typeFilter} onPress={() => setTypeFilter(null)} />
             {types.filter((t) => present.has(t.id)).map((t) => (
               <Chip
@@ -60,7 +60,7 @@ export function WantScreen({ embedded }: { embedded?: boolean } = {}) {
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={{ paddingBottom: embedded ? 190 : 120 }}
+        contentContainerStyle={{ paddingBottom: embedded ? 190 : bare ? 130 : 120 }}
         renderSectionHeader={({ section }) => <SectionTitle>{section.title}</SectionTitle>}
         stickySectionHeadersEnabled={false}
         renderItem={({ item }) => (

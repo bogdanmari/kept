@@ -23,6 +23,7 @@ export function HomeScreen() {
   const pager = useRef<ScrollViewInstance>(null);
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState(false);
+  const [ribbon, setRibbon] = useState(false);
   const [ex, setEx] = useState<{ stack: Ex[]; fromY: number; closing: boolean } | null>(null);
 
   const back = () => {
@@ -59,12 +60,12 @@ export function HomeScreen() {
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
-        scrollEnabled={!ex && !search}
+        scrollEnabled={!ex && !search && !ribbon}
         keyboardShouldPersistTaps="handled"
         onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))}
       >
         <View style={{ width }}>
-          <HomeMain searching={search} onSearch={setSearch} onExpand={(e, y) => setEx({ stack: [e], fromY: y, closing: false })} />
+          <HomeMain searching={search} onSearch={setSearch} onRibbonTouch={setRibbon} onExpand={(e, y) => setEx({ stack: [e], fromY: y, closing: false })} />
         </View>
         {PINNED.map((s) => (
           <View key={s} style={{ width }}>
