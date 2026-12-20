@@ -72,7 +72,7 @@ export function Expanded({ stack, fromY, closing, onBack, onPush, onClosed }: {
           <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
             {titleOf(ex)}
           </Text>
-          <Logo size={17} dim />
+          <Logo size={17} dim ring={false} />
         </View>
         <Body key={stack.length + ex.kind + (ex.kind === 'type' || ex.kind === 'space' ? ex.id : '')} ex={ex} onPush={onPush} />
       </Animated.View>

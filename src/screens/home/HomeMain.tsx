@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Animated, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { allCards, searchCards, typeCounts, type Card } from '../../cards';
-import { CardRow } from '../../components/CardRow';
+import { CardRow, ROW_HEIGHT } from '../../components/CardRow';
 import { Icon, typeIconName, type IconName } from '../../components/Icon';
 import { Text, TextInput } from '../../components/Text';
 import { Chip, Empty, IconButton, Logo, SectionTitle } from '../../components/ui';
@@ -16,8 +16,10 @@ import { SPACES, type Ex } from './shared';
 
 const RECENT = 8;
 const TOP_TYPES = 5;
-/** Высота спрятанной строки поиска над логотипом. */
-const SEARCH_H = 64;
+/** Кнопка «Все» под недавними, с отступом. */
+const MORE_H = 62;
+/** Место под нижней плашкой голоса и точками экранов. */
+const BAR_H = 100;
 
 function todayLine(): string {
   const s = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -69,9 +71,6 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
   const c = useColors();
   const nav = useNav();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
-  const list = useRef<FlatList<Card>>(null);
-  const scrollY = useRef(SEARCH_H);
   const secY = useRef({ cats: 0, spaces: 0, recent: 0 });
 
   const everything = useLive(() => allCards(true)) ?? [];
@@ -93,19 +92,11 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
     }),
     [cards, everything],
   );
-  const recent = cards.slice(0, RECENT);
+  // Главная не прокручивается: недавних столько, сколько целых строк влезает над нижней плашкой
+  const [areaH, setAreaH] = useState(0);
+  const fit = Math.max(1, Math.min(RECENT, Math.floor((areaH - MORE_H) / ROW_HEIGHT)));
+  const recent = cards.slice(0, areaH ? fit : 0);
 
-  const hideSearch = useCallback((animated = true) => list.current?.scrollToOffset({ offset: SEARCH_H, animated }), []);
-  useEffect(() => {
-    const t = setTimeout(() => hideSearch(false), 0);
-    return () => clearTimeout(t);
-  }, [hideSearch]);
-
-  // Потянул вниз: показывается строка поиска (открывается только нажатием). Наполовину — доводим до конца в ближайшую сторону.
-  const onDragEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    if (y > 0 && y < SEARCH_H) list.current?.scrollToOffset({ offset: y < SEARCH_H / 2 ? 0 : SEARCH_H, animated: true });
-  };
   const ribbonProps = {
     horizontal: true,
     nestedScrollEnabled: true,
@@ -117,27 +108,18 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
     onScrollEndDrag: () => onRibbonTouch(false),
   } as const;
 
-  const expand = (e: Ex, key: keyof typeof secY.current) => onExpand(e, Math.max(0, insets.top + secY.current[key] - scrollY.current));
+  const expand = (e: Ex, key: keyof typeof secY.current) => onExpand(e, Math.max(0, secY.current[key]));
   const openCard = useCallback((id: string) => nav.push({ name: 'card', id }), [nav]);
 
-  const header = (
-    <View>
-      <Pressable onPress={() => onSearch(true)} style={[styles.searchRow]}>
-        <View style={[styles.searchPill, { backgroundColor: c.surface }]}>
-          <Icon name="search" size={19} color={c.textDim} />
-          <Text style={{ color: c.textDim, fontSize: 16 }}>Найти в Kept</Text>
-        </View>
-      </Pressable>
-      <View style={styles.pull}>
-        <View style={[styles.pullBar, { backgroundColor: c.border }]} />
-      </View>
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
       <Text style={[styles.date, { color: c.textDim }]}>{todayLine()}</Text>
       <View style={styles.hd}>
-        <View style={{ paddingLeft: 14 }}>
-          <Logo size={56} />
+        <View style={{ paddingLeft: 14, paddingTop: 6 }}>
+          <Logo size={52} />
         </View>
-        <View style={{ flexDirection: 'row', gap: 2, paddingRight: 8 }}>
-          <IconButton icon="search" size={20} onPress={() => onSearch(true)} />
+        <View style={{ flexDirection: 'row', gap: 2, paddingRight: 12 }}>
+          <IconButton icon="search" size={19} onPress={() => onSearch(true)} />
           <IconButton icon="gear" size={20} onPress={() => nav.push({ name: 'settings' })} />
         </View>
       </View>
@@ -180,47 +162,32 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
         </ScrollView>
       </View>
 
-      {recent.length ? (
-        <View onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>
-          <Label title="Недавнее" />
+      <View style={{ flex: 1 }} onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>
+        {cards.length ? <Label title="Недавнее" /> : null}
+        <View style={{ flex: 1, marginBottom: insets.bottom + BAR_H }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
+          {cards.length ? (
+            <>
+              {recent.map((item) => (
+                <CardRow key={item.id} card={item} swipe={false} onPress={() => openCard(item.id)} />
+              ))}
+              <Pressable
+                onPress={() => expand({ kind: 'recent' }, 'recent')}
+                style={({ pressed }) => [styles.more, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Все</Text>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: c.textDim }}>{cards.length}</Text>
+                <Icon name="arrow" size={16} stroke={2.4} color={c.text} />
+              </Pressable>
+            </>
+          ) : (
+            <Empty
+              icon="spark"
+              title="Пока пусто"
+              text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept. Или нажми «+» внизу.'}
+            />
+          )}
         </View>
-      ) : null}
-    </View>
-  );
-
-  return (
-    <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
-      <FlatList
-        ref={list}
-        data={recent}
-        keyExtractor={(x) => x.id}
-        contentOffset={{ x: 0, y: SEARCH_H }}
-        onScroll={(e) => (scrollY.current = e.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={32}
-        onScrollEndDrag={onDragEnd}
-        ListHeaderComponent={header}
-        contentContainerStyle={{ minHeight: height + SEARCH_H, paddingBottom: insets.bottom + 150 }}
-        renderItem={({ item }) => <CardRow card={item} swipe={false} onPress={() => openCard(item.id)} />}
-        ListFooterComponent={
-          cards.length ? (
-            <Pressable
-              onPress={() => expand({ kind: 'recent' }, 'recent')}
-              style={({ pressed }) => [styles.more, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}
-            >
-              <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Все</Text>
-              <Text style={{ fontSize: 14, fontWeight: '600', color: c.textDim }}>{cards.length}</Text>
-              <Icon name="arrow" size={16} stroke={2.4} color={c.text} />
-            </Pressable>
-          ) : undefined
-        }
-        ListEmptyComponent={
-          <Empty
-            icon="spark"
-            title="Пока пусто"
-            text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept.\nИли выдели текст и нажми «Kept». Или «+» внизу.'}
-          />
-        }
-      />
+      </View>
       {searching ? <SearchView onClose={() => onSearch(false)} /> : null}
     </View>
   );
@@ -261,7 +228,10 @@ function SearchView({ onClose }: { onClose: () => void }) {
           returnKeyType="search"
           autoCorrect={false}
         />
-        <IconButton icon="close" size={18} onPress={() => (q ? setQ('') : onClose())} />
+        {q ? <IconButton icon="close" size={16} onPress={() => setQ('')} /> : null}
+        <Pressable onPress={() => nav.push({ name: 'ask' })} style={({ pressed }) => [styles.searchMic, { backgroundColor: c.text, opacity: pressed ? 0.8 : 1 }]}>
+          <Icon name="mic" size={18} color={c.lime} />
+        </Pressable>
       </View>
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.filters}>
@@ -296,19 +266,17 @@ function SearchView({ onClose }: { onClose: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  searchRow: { height: SEARCH_H, justifyContent: 'center', paddingHorizontal: 16 },
   searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 6 },
   searchLive: { marginHorizontal: 16, marginTop: 8 },
-  pull: { alignItems: 'center', paddingTop: 2 },
-  pullBar: { width: 34, height: 4, borderRadius: 2 },
   date: { fontSize: 13, fontWeight: '600', paddingHorizontal: 20, paddingTop: 8 },
   hd: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 2 },
-  label: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 10 },
+  label: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
   ribbon: { gap: 8, paddingHorizontal: 20 },
   chip: { height: 36, borderRadius: 18, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 11, paddingRight: 13 },
   sq: { width: 108, height: 108, borderRadius: 22, padding: 12, justifyContent: 'space-between' },
   sqMore: { width: 84, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 4 },
   sqNum: { fontSize: 30, fontWeight: '800', letterSpacing: -1.5, lineHeight: 32 },
   filters: { gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
-  more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 25, borderWidth: 1.5, marginHorizontal: 20, marginTop: 18 },
+  searchMic: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 25, borderWidth: 1.5, marginHorizontal: 20, marginTop: 12 },
 });

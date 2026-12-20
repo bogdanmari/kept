@@ -6,11 +6,10 @@ import { Icon } from '../components/Icon';
 import { Text } from '../components/Text';
 import { useNav } from '../nav';
 import { useColors } from '../theme';
-import { CalendarScreen } from './CalendarScreen';
 import { Expanded } from './home/Expanded';
 import { HomeMain } from './home/HomeMain';
 import type { Ex } from './home/shared';
-import { WantScreen } from './WantScreen';
+import { Pinned } from './home/Pinned';
 
 /** Закреплённые пространства: каждое свой экран справа от главной. */
 const PINNED = ['want', 'calendar'] as const;
@@ -25,6 +24,11 @@ export function HomeScreen() {
   const [search, setSearch] = useState(false);
   const [ribbon, setRibbon] = useState(false);
   const [ex, setEx] = useState<{ stack: Ex[]; fromY: number; closing: boolean } | null>(null);
+
+  const toHome = () => {
+    pager.current?.scrollTo({ x: 0, animated: true });
+    setPage(0);
+  };
 
   const back = () => {
     if (!ex) return;
@@ -44,8 +48,7 @@ export function HomeScreen() {
         return true;
       }
       if (page > 0) {
-        pager.current?.scrollTo({ x: 0, animated: true });
-        setPage(0);
+        toHome();
         return true;
       }
       return false;
@@ -69,7 +72,7 @@ export function HomeScreen() {
         </View>
         {PINNED.map((s) => (
           <View key={s} style={{ width }}>
-            {s === 'want' ? <WantScreen embedded /> : <CalendarScreen embedded />}
+            <Pinned space={s} onBack={toHome} />
           </View>
         ))}
       </ScrollView>
@@ -88,7 +91,7 @@ export function HomeScreen() {
   );
 }
 
-/** Низ экрана: широкая плашка «Скажи или спроси Kept…» с микрофоном, рядом маленький «+», над ними точки экранов. */
+/** Низ экрана: широкая плашка «Скажи или спроси…» с микрофоном, рядом маленький «+», над ними точки экранов. */
 function BottomBar({ pages, page }: { pages: number; page: number }) {
   const c = useColors();
   const nav = useNav();
@@ -108,22 +111,31 @@ function BottomBar({ pages, page }: { pages: number; page: number }) {
         </Svg>
       </View>
       {pages > 1 ? (
-        <View pointerEvents="none" style={[styles.dots, { bottom: bottom + 56 + 14 }]}>
+        <View pointerEvents="none" style={[styles.dots, { bottom: page > 0 ? insets.bottom + 18 + 29 : bottom + 56 + 14 }]}>
           {Array.from({ length: pages }, (_, i) => (
             <View key={i} style={[styles.dot, { backgroundColor: c.text, opacity: i === page ? 1 : 0.25 }, i === page && { width: 18 }]} />
           ))}
         </View>
       ) : null}
+      {page > 0 ? (
+        <Pressable
+          onPress={() => nav.push({ name: 'ask' })}
+          style={({ pressed }) => [styles.fab, { bottom: insets.bottom + 18, backgroundColor: c.lime, opacity: pressed ? 0.8 : 1 }]}
+        >
+          <Icon name="mic" size={26} stroke={2.2} color={c.limeText} />
+        </Pressable>
+      ) : (
       <View style={[styles.bar, { bottom }]}>
         <Pressable
           onPress={() => nav.push({ name: 'ask' })}
           style={({ pressed }) => [
             styles.say,
             { backgroundColor: c.pill, borderColor: c.pillBorder, opacity: pressed ? 0.85 : 1 },
+            c.dark && { elevation: 0, shadowOpacity: 0 },
           ]}
         >
           <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c.pillText }} numberOfLines={1}>
-            Скажи или спроси Kept…
+            Скажи или спроси…
           </Text>
           <View style={[styles.mic, { backgroundColor: c.lime }]}>
             <Icon name="mic" size={20} color={c.limeText} />
@@ -137,6 +149,7 @@ function BottomBar({ pages, page }: { pages: number; page: number }) {
           <Icon name="plus" size={26} stroke={2.6} color={c.text} />
         </Pressable>
       </View>
+      )}
     </>
   );
 }
@@ -163,5 +176,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
   },
   mic: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  fab: { position: 'absolute', right: 18, width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', elevation: 8, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 8 } },
   plus: { width: 56, height: 56, borderRadius: 28, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

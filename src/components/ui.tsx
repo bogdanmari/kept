@@ -161,10 +161,10 @@ export function SectionTitle({ children, action, onAction, flush }: { children: 
 }
 
 /** Логотип «Kept.»: лаймовая точка стоит на строке, как точка в конце слова. */
-export function Logo({ size = 52, color, dim }: { size?: number; color?: string; dim?: boolean }) {
+export function Logo({ size = 52, color, dim, ring: withRing = true }: { size?: number; color?: string; dim?: boolean; ring?: boolean }) {
   const c = useColors();
   // На светлом у точки тонкая чёрная обводка (снаружи, как в макете), на тёмном без неё
-  const ring = c.dark ? 0 : Math.max(1, size * 0.029);
+  const ring = c.dark || !withRing ? 0 : Math.max(1, size * 0.029);
   const d = Math.max(5, size * 0.23) + ring * 2;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
@@ -177,8 +177,8 @@ export function Logo({ size = 52, color, dim }: { size?: number; color?: string;
           backgroundColor: c.lime,
           borderWidth: ring,
           borderColor: '#0A0A0A',
-          marginLeft: size * 0.077 - ring,
-          marginBottom: size * 0.18 - ring,
+          marginLeft: size * 0.045 - ring,
+          marginBottom: size * 0.1 - ring,
         }}
       />
     </View>
@@ -198,7 +198,7 @@ const styles = StyleSheet.create({
   round: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   btn: { minHeight: 52, borderRadius: 26, paddingHorizontal: 22, alignItems: 'center', justifyContent: 'center' },
   btnText: { fontSize: 16, fontWeight: '700' },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1.5, borderRadius: 18, paddingHorizontal: 13, paddingVertical: 7 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 18, height: 36, paddingLeft: 11, paddingRight: 13 },
   empty: { alignItems: 'center', justifyContent: 'center', padding: 32, paddingTop: 70 },
   emptyIcon: { width: 60, height: 60, borderRadius: 30, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 24, marginBottom: 6, marginHorizontal: 22 },

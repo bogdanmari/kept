@@ -26,20 +26,20 @@ export function subtitleOf(card: Card): string {
 const MONTHS = ['ЯНВ', 'ФЕВ', 'МАР', 'АПР', 'МАЙ', 'ИЮН', 'ИЮЛ', 'АВГ', 'СЕН', 'ОКТ', 'НОЯ', 'ДЕК'];
 
 /** Мини-карта для мест без фото. */
-function MapThumb({ size, ink, paper }: { size: number; ink: string; paper: string }) {
+function MapThumb({ size, ink, paper, road }: { size: number; ink: string; paper: string; road: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 48 48">
       <Rect width={48} height={48} fill={paper} />
-      <Path d="M-2 30 C10 26 18 34 30 28 S46 22 52 24" stroke="#fff" strokeWidth={5} fill="none" />
-      <Path d="M14 -2 L22 50" stroke="#fff" strokeWidth={3} />
+      <Path d="M-2 30 C10 26 18 34 30 28 S46 22 52 24" stroke={road} strokeWidth={5} fill="none" />
+      <Path d="M14 -2 L22 50" stroke={road} strokeWidth={3} />
       <Path d="M24 12a7 7 0 0 1 7 7c0 5-7 12-7 12s-7-7-7-12a7 7 0 0 1 7-7z" fill={ink} />
-      <Circle cx={24} cy={19} r={2.6} fill="#fff" />
+      <Circle cx={24} cy={19} r={2.6} fill={road} />
     </Svg>
   );
 }
 
 /** Обложка карточки: фото, если есть; иначе знак по типу (карта, дата, волна голоса, иконка). */
-export function Thumb({ card, size = 52 }: { card: Card; size?: number }) {
+export function Thumb({ card, size = 48 }: { card: Card; size?: number }) {
   const c = useColors();
   const m = typeMeta(card.type);
   const img = typeof card.props.image === 'string' ? card.props.image : null;
@@ -64,7 +64,7 @@ export function Thumb({ card, size = 52 }: { card: Card; size?: number }) {
   if (m.hasPlace && (card.lat !== null || card.place_name)) {
     return (
       <View style={box}>
-        <MapThumb size={size} ink={c.text} paper={c.surface === '#F3F3F1' ? '#EEF0EC' : '#1C1D1B'} />
+        <MapThumb size={size} ink={c.text} road={c.bg} paper={c.dark ? '#1C1D1B' : '#EEF0EC'} />
       </View>
     );
   }
@@ -113,15 +113,15 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
           </View>
           <View style={styles.sub}>
             {card.state === 'pending' && !card.error ? (
-              <Text style={{ color: c.textDim, fontSize: 13 }}>ИИ разбирает…</Text>
+              <Text style={{ color: c.textDim, fontSize: 12.5 }}>ИИ разбирает…</Text>
             ) : failed ? (
-              <Text style={{ color: c.danger, fontSize: 13 }} numberOfLines={1}>
+              <Text style={{ color: c.danger, fontSize: 12.5 }} numberOfLines={1}>
                 {card.state === 'pending' ? 'ждёт сети или лимита ИИ' : 'не удалось разобрать'}
               </Text>
             ) : (
               <>
                 <Icon name={typeIconName(m)} size={13} color={c.text} />
-                <Text style={{ color: c.textDim, fontSize: 13, flex: 1 }} numberOfLines={1}>
+                <Text style={{ color: c.textDim, fontSize: 12.5, flex: 1 }} numberOfLines={1}>
                   {subtitleOf(card) || m.label}
                 </Text>
               </>
@@ -189,13 +189,13 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
   );
 });
 
-export const ROW_HEIGHT = 77;
+export const ROW_HEIGHT = 70;
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingLeft: 22, height: ROW_HEIGHT },
-  body: { flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingRight: 22, borderBottomWidth: 1, gap: 10 },
-  title: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2, lineHeight: 22 },
-  sub: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
+  row: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingLeft: 20, height: ROW_HEIGHT },
+  body: { flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingRight: 20, borderBottomWidth: 1, gap: 10 },
+  title: { fontSize: 16, fontWeight: '700', letterSpacing: -0.16, lineHeight: 21 },
+  sub: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 },
   retry: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   actions: { flexDirection: 'row' },
   action: { width: 84, alignItems: 'center', justifyContent: 'center', gap: 4 },
