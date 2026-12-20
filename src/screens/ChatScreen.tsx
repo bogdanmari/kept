@@ -86,18 +86,21 @@ export function ChatScreen({
         <Text style={[styles.title, { color: c.text }]}>Чат</Text>
         <Logo size={17} dim ring={false} />
       </View>
-      <FlatList
-        ref={list}
-        data={messages}
-        inverted
-        keyExtractor={(m) => m.id}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        onScrollToIndexFailed={(e) => setTimeout(() => list.current?.scrollToIndex({ index: e.index, animated: true, viewPosition: 0.4 }), 300)}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 18, flexGrow: 1 }}
-        renderItem={({ item }) => <Message m={item} flash={item.id === flash} onReply={setReplyTo} />}
-        ListEmptyComponent={
-          <View style={[styles.empty, { transform: [{ scaleY: -1 }] }]}>
+      {messages.length ? (
+        <FlatList
+          ref={list}
+          data={messages}
+          inverted
+          keyExtractor={(m) => m.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          onScrollToIndexFailed={(e) => setTimeout(() => list.current?.scrollToIndex({ index: e.index, animated: true, viewPosition: 0.4 }), 300)}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 18, flexGrow: 1 }}
+          renderItem={({ item }) => <Message m={item} flash={item.id === flash} onReply={setReplyTo} />}
+        />
+      ) : (
+        <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 12 }}>
+          <View style={styles.empty}>
             <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 }}>Начни отсюда</Text>
             <Text style={{ color: c.text, fontSize: 30, fontWeight: '900', letterSpacing: -1.2, lineHeight: 34, marginTop: 6 }}>
               Сохрани что угодно{'\n'}или спроси
@@ -117,8 +120,8 @@ export function ChatScreen({
             </View>
             <Text style={{ color: c.textDim, fontSize: 13, marginTop: 18, lineHeight: 19 }}>Ссылки, фото и голосовые тоже сюда. Kept сам поймёт, сохранить это или ответить.</Text>
           </View>
-        }
-      />
+        </ScrollView>
+      )}
       <Composer active={active} context={context} seed={seed} onClearContext={() => setContext(null)} replyTo={replyTo} onClearReply={() => setReplyTo(null)} bottom={insets.bottom} />
     </View>
   );

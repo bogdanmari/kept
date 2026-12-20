@@ -165,15 +165,15 @@ else:
         note(f'input bounds after keyboard closed={bounds(f4)}')
     # очистить поле
     tap_xy((a + c) // 2, bounds(f4)[1] + 30 if f4 is not None else fy, 1.5)
-    key(123, 0.3)
-    for _ in range(80):
-        sh('shell', 'input', 'keyevent', '67')
+    sh('shell', 'input', 'keycombination', '113', '29')  # Ctrl+A
+    time.sleep(0.4)
+    key(67, 0.5)
     key(4, 1.5)
     # «+»
     f5 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
     if f5 is not None:
         a, b, c, d = bounds(f5)
-        tap_xy(max(10, a - 50), (b + d) // 2, 1.8)
+        tap_xy(max(10, a - 50), d - 55, 1.8)  # «+» стоит внизу строки
         shot('chat-plus-sheet')
         if find(r'Фото из галереи') is None:
             note('plus sheet did not open')
