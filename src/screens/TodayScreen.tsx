@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { addCorrection, allCards, archiveCard, expiredCards, type Card } from '../cards';
+import { addCorrection, allCards, expiredCards, type Card } from '../cards';
+import { archiveWithUndo } from '../actions';
+import { useToast } from '../toast';
 import { CardRow } from '../components/CardRow';
 import { Text } from '../components/Text';
 import { Empty, Logo } from '../components/ui';
@@ -42,6 +44,7 @@ export function TodayScreen() {
   const c = useColors();
   const nav = useNav();
   const insets = useSafeAreaInsets();
+  const toast = useToast();
   const cards = useLive(() => allCards(false)) ?? [];
   const expired = useLive(() => expiredCards()) ?? [];
   const [here, setHere] = useState<Coords | null>(null);
@@ -90,10 +93,10 @@ export function TodayScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top + 8 }}>
       <View style={styles.head}>
-        <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '600' }}>{todayLine()}</Text>
+        <Text style={[styles.title, { color: c.text }]}>Лента</Text>
         <Logo size={17} dim ring={false} />
       </View>
-      <Text style={[styles.title, { color: c.text }]}>Лента</Text>
+      <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '600', paddingHorizontal: 20, marginTop: 2 }}>{todayLine()}</Text>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 70 }}>
         {expired.length ? (
           <View>
@@ -105,7 +108,7 @@ export function TodayScreen() {
               <View key={x.id}>
                 <CardRow card={x} swipe={false} onPress={() => open(x)} />
                 <View style={styles.actions}>
-                  <Pressable onPress={() => archiveCard(x.id)} style={[styles.act, { backgroundColor: c.text }]}>
+                  <Pressable onPress={() => archiveWithUndo([x.id], toast, true, x.title)} style={[styles.act, { backgroundColor: c.text }]}>
                     <Text style={{ color: c.bg, fontWeight: '700', fontSize: 13 }}>В архив</Text>
                   </Pressable>
                   <Pressable onPress={() => addCorrection(x.id, 'expires_at', null)} style={[styles.act, { borderWidth: 1, borderColor: c.border }]}>
@@ -137,8 +140,8 @@ export function TodayScreen() {
 }
 
 const styles = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
-  title: { fontSize: 40, lineHeight: 44, fontWeight: '900', letterSpacing: -2, paddingHorizontal: 20, marginTop: 4 },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 20, paddingRight: 18, minHeight: 44 },
+  title: { flex: 1, fontSize: 26, fontWeight: '800', letterSpacing: -1 },
   actions: { flexDirection: 'row', gap: 8, paddingLeft: 80, paddingBottom: 10, marginTop: -4 },
   act: { height: 32, borderRadius: 16, paddingHorizontal: 14, justifyContent: 'center' },
   label: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 6 },

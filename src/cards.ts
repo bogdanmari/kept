@@ -168,7 +168,9 @@ export function assembleCard(cardId: string) {
     // ok
   } else {
     const c = parseCard(card);
-    f = { type: c.type, title: c.title, props: {}, tags: [] };
+    // Карточка «вручную»: всё в правках, основа пустая (иначе «Отмена» не вернула бы старое название)
+    const manual = d.getFirstSync<{ s: string | null }>('SELECT source_app s FROM originals WHERE id = ?', card.original_id)?.s === 'manual';
+    f = { type: c.type, title: manual ? '' : c.title, props: {}, tags: [] };
   }
   f = f as Fields;
   f.archived_at = null;
@@ -391,5 +393,78 @@ export function typeCounts(): Map<string, number> {
 
 export function setState(cardId: string, state: CardState, error: string | null = null) {
   db().runSync('UPDATE cards SET state = ?, error = ?, updated_at = ? WHERE id = ?', state, error, nowIso(), cardId);
+  notifyChange();
+}
+
+/** Снимок карточек перед удалением, чтобы «Отменить» вернуло их как были. */
+export type CardsSnapshot = { table: string; rows: Record<string, unknown>[] }[];
+
+const SNAP_TABLES = ['cards', 'corrections', 'enrichments', 'reminders'] as const;
+
+export function snapshotCards(ids: string[]): CardsSnapshot {
+  if (!ids.length) return [];
+  const q = ids.map(() => '?').join(',');
+  return SNAP_TABLES.map((t) => ({
+    table: t,
+    rows: db().getAllSync<Record<string, unknown>>(`SELECT * FROM ${t} WHERE ${t === 'cards' ? 'id' : 'card_id'} IN (${q})`, ...ids),
+  }));
+}
+
+export function restoreCards(snap: CardsSnapshot) {
+  const d = db();
+  d.withTransactionSync(() => {
+    for (const { table, rows } of snap) {
+      for (const r of rows) {
+        const cols = Object.keys(r);
+        d.runSync(
+          `INSERT OR REPLACE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`,
+          ...cols.map((k) => r[k] as string | number | null),
+        );
+      }
+    }
+  });
+  for (const r of snap.find((s) => s.table === 'cards')?.rows ?? []) reindex(String(r.id));
+  notifyChange();
+}
+
+export function deleteCards(ids: string[]) {
+  const d = db();
+  d.withTransactionSync(() => {
+    for (const id of ids) {
+      for (const t of ['corrections', 'enrichments', 'reminders', 'cards_fts']) d.runSync(`DELETE FROM ${t} WHERE card_id = ?`, id);
+      d.runSync('DELETE FROM cards WHERE id = ?', id);
+    }
+  });
+  notifyChange();
+}
+
+export function archiveCards(ids: string[], archived = true) {
+  for (const id of ids) addCorrection(id, 'archived_at', archived ? nowIso() : null);
+}
+
+/** Карточка, которую человек заполняет сам (пустой шаблон категории). Оригинал — запись «вручную». */
+export function createManualCard(typeId: string): string {
+  const d = db();
+  const now = nowIso();
+  const oid = ulid();
+  const id = ulid();
+  d.runSync(`INSERT INTO originals(id, kind, source_app, captured_at) VALUES (?, 'text', 'manual', ?)`, oid, now);
+  d.runSync(`INSERT INTO cards(id, original_id, type, title, state, types, created_at, updated_at) VALUES (?,?,?,?, 'ready', ?, ?, ?)`, id, oid, typeId, '', JSON.stringify([typeId]), now, now);
+  notifyChange();
+  return id;
+}
+
+/** «Отмена» в правке: убираем правки, сделанные после начала правки. */
+export function dropCorrectionsSince(cardId: string, since: string) {
+  db().runSync('DELETE FROM corrections WHERE card_id = ? AND created_at >= ?', cardId, since);
+  assembleCard(cardId);
+  notifyChange();
+}
+
+/** Пустой черновик из шаблона, который так и не заполнили, удаляется вместе с оригиналом. */
+export function discardManualCard(cardId: string) {
+  const r = db().getFirstSync<{ original_id: string }>('SELECT original_id FROM cards WHERE id = ?', cardId);
+  deleteCard(cardId);
+  if (r) db().runSync("DELETE FROM originals WHERE id = ? AND source_app = 'manual'", r.original_id);
   notifyChange();
 }

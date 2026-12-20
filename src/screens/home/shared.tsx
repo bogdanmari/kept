@@ -9,18 +9,18 @@ import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
 
 /** Раздел, который «Все» разворачивает на месте. */
-export type Ex = { kind: 'cats' } | { kind: 'type'; id: string } | { kind: 'spaces' } | { kind: 'space'; id: Space } | { kind: 'recent' } | { kind: 'template'; id: string };
+export type Ex = { kind: 'cats' } | { kind: 'type'; id: string } | { kind: 'space'; id: Space } | { kind: 'recent' } | { kind: 'template'; id: string };
 
-/** Пространства: «Избранное» первым; «Архив» и «Скрытое» — системные, под линией в конце. */
+/** Пространства и служебные списки. На главной квадратами только Карта и Календарь;
+ * Избранное живёт в ленте категорий, Архив и Скрытое — в «Служебном» у всех категорий. */
 export const SPACES: { id: Space; title: string; icon: IconName }[] = [
-  { id: 'favorite', title: 'Избранное', icon: 'star' },
-  { id: 'want', title: 'Хочу', icon: 'spark' },
-  { id: 'calendar', title: 'Календарь', icon: 'cal' },
   { id: 'map', title: 'Карта', icon: 'map' },
+  { id: 'calendar', title: 'Календарь', icon: 'cal' },
+  { id: 'favorite', title: 'Избранное', icon: 'star' },
   { id: 'archive', title: 'Архив', icon: 'archive' },
   { id: 'hidden', title: 'Скрытое', icon: 'eyeoff' },
 ];
-export const SYSTEM_SPACES: Space[] = ['archive', 'hidden'];
+export const HOME_SPACES: Space[] = ['map', 'calendar'];
 
 /** Сколько карточек в каждом пространстве. */
 export function spaceCounts(): Record<Space, number> {
@@ -28,7 +28,6 @@ export function spaceCounts(): Record<Space, number> {
   const one = (sql: string) => db().getFirstSync<{ n: number }>(sql)?.n ?? 0;
   return {
     favorite: one('SELECT COUNT(*) n FROM cards WHERE favorite = 1 AND archived_at IS NULL'),
-    want: active.length,
     calendar: applyView(active, VIEWS.calendar).length,
     map: applyView(active, VIEWS.map).length,
     archive: one('SELECT COUNT(*) n FROM cards WHERE archived_at IS NOT NULL'),
@@ -42,7 +41,6 @@ export function spaceCards(id: Space): Card[] {
   if (id === 'hidden') return hiddenCards();
   if (id === 'archive') return allCards(true).filter((x) => x.archived_at);
   const active = allCards(false);
-  if (id === 'want') return active;
   return applyView(active, id === 'calendar' ? VIEWS.calendar : VIEWS.map);
 }
 

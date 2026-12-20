@@ -2,13 +2,13 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { memo, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { runAction } from '../ask';
-import { getCard } from '../cards';
-import { chatMessages, messageCards, redoAsQuestion, redoAsSave, retryChat, sendChat, setActionResult, type ChatContext, type ChatMessage } from '../chat';
-import { CardRow } from '../components/CardRow';
-import { Icon } from '../components/Icon';
+import { getCard, type Card } from '../cards';
+import { chatMessages, getMessage, messageCards, retryChat, sendChat, setActionResult, type ChatContext, type ChatMessage } from '../chat';
+import { subtitleOf, Thumb } from '../components/CardRow';
+import { Icon, typeIconName } from '../components/Icon';
 import { Text, TextInput } from '../components/Text';
 import { IconButton, Logo } from '../components/ui';
 import { errorMessage, log } from '../db/log';
@@ -50,6 +50,7 @@ export function ChatScreen({
   );
   const list = useRef<FlatList<ChatMessage>>(null);
   const [flash, setFlash] = useState<string | null>(focusId ?? null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
 
   // Из карточки «Оригинал»: прокручиваем к сообщению и подсвечиваем его
   useEffect(() => {
@@ -80,7 +81,7 @@ export function ChatScreen({
         keyboardDismissMode="interactive"
         onScrollToIndexFailed={(e) => setTimeout(() => list.current?.scrollToIndex({ index: e.index, animated: true, viewPosition: 0.4 }), 300)}
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 18, flexGrow: 1 }}
-        renderItem={({ item }) => <Message m={item} flash={item.id === flash} />}
+        renderItem={({ item }) => <Message m={item} flash={item.id === flash} onReply={setReplyTo} />}
         ListEmptyComponent={
           <View style={[styles.empty, { transform: [{ scaleY: -1 }] }]}>
             <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 }}>Начни отсюда</Text>
@@ -104,116 +105,163 @@ export function ChatScreen({
           </View>
         }
       />
-      <Composer active={active} context={context} seed={seed} onClearContext={() => setContext(null)} bottom={insets.bottom} />
+      <Composer active={active} context={context} seed={seed} onClearContext={() => setContext(null)} replyTo={replyTo} onClearReply={() => setReplyTo(null)} bottom={insets.bottom} />
     </KeyboardAvoidingView>
   );
 }
 
-const Message = memo(function Message({ m, flash }: { m: ChatMessage; flash?: boolean }) {
+/** Короткий текст сообщения для цитаты в реплае. */
+function snippet(m: ChatMessage): string {
+  if (m.text) return m.text;
+  if (m.question) return m.question;
+  if (m.files.length) return m.files.length === 1 ? 'Фото' : `Фото: ${m.files.length}`;
+  if (m.audio_path) return 'Голосовое';
+  return 'Сообщение';
+}
+
+/** Плашка карточки внутри ответа Kept: обложка, название, тип и главное. */
+function CardChip({ card, onPress }: { card: Card; onPress: () => void }) {
+  const c = useColors();
+  const m = typeMeta(card.type);
+  const pending = card.state === 'pending' && !card.error;
+  const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.cardChip, { backgroundColor: c.surface, opacity: pressed ? 0.7 : 1 }]}>
+      <Thumb card={card} size={44} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }} numberOfLines={1}>
+          {pending ? 'Разбираю…' : card.title || 'Без названия'}
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+          {pending ? (
+            <ActivityIndicator size="small" color={c.textDim} />
+          ) : failed ? (
+            <Text style={{ color: c.danger, fontSize: 12.5 }} numberOfLines={1}>
+              не получилось разобрать
+            </Text>
+          ) : (
+            <>
+              <Icon name={typeIconName(m)} size={12} color={c.textDim} />
+              <Text style={{ color: c.textDim, fontSize: 12.5, flex: 1 }} numberOfLines={1}>
+                {subtitleOf(card) || m.label}
+              </Text>
+            </>
+          )}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function saveHeadline(cards: Card[]): string {
+  if (!cards.length) return 'Сохранил.';
+  if (cards.every((x) => x.state === 'pending' && !x.error)) return 'Сохранил, разбираю…';
+  if (cards.length > 1) return `Сохранил, получилось ${cards.length} ${cards.length < 5 ? 'карточки' : 'карточек'}.`;
+  const t = typeMeta(cards[0].type);
+  return cards[0].type ? `Сохранил: ${t.label.toLowerCase()}.` : 'Сохранил.';
+}
+
+const Message = memo(function Message({ m, flash, onReply }: { m: ChatMessage; flash?: boolean; onReply: (m: ChatMessage) => void }) {
   const c = useColors();
   const nav = useNav();
   const images = m.files.filter((f) => (f.mimeType ?? '').startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.path));
   const voice = !!m.audio_path && !m.text;
   const said = voice ? m.question : null;
+  const quoted = m.reply_to ? getMessage(m.reply_to) : null;
+  const menu = () =>
+    Alert.alert('', snippet(m).slice(0, 120), [
+      { text: 'Отмена', style: 'cancel' },
+      ...(m.text || m.answer ? [{ text: 'Копировать', onPress: () => void Clipboard.setStringAsync([m.text, m.answer].filter(Boolean).join('\n\n')) }] : []),
+      { text: 'Ответить', onPress: () => onReply(m) },
+    ]);
+  const cards = m.kind === 'save' ? messageCards(m.card_ids) : [];
+  const shown = m.kind === 'ask' ? (m.action?.cardIds.length ? m.action.cardIds : m.answer_ids).map((id) => getCard(id)).filter((x): x is Card => !!x) : [];
 
   return (
     <View style={{ gap: 8 }}>
       {m.context ? <Text style={{ alignSelf: 'flex-end', color: c.textDim, fontSize: 12, fontWeight: '600' }}>в «{m.context.label}»</Text> : null}
-      <View style={[styles.bubble, { backgroundColor: c.text }, flash && { borderWidth: 3, borderColor: c.lime }]}>
+      <Pressable onLongPress={menu} delayLongPress={300} style={[styles.bubble, { backgroundColor: c.text }, images.length ? { padding: 4 } : null, flash && { borderWidth: 3, borderColor: c.lime }]}>
+        {quoted ? (
+          <View style={[styles.quote, { borderLeftColor: c.lime, backgroundColor: c.dark ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.12)' }, images.length ? { margin: 6, marginBottom: 2 } : null]}>
+            <Text style={{ color: c.bg, opacity: 0.7, fontSize: 12, fontWeight: '700' }}>Ответ</Text>
+            <Text style={{ color: c.bg, opacity: 0.85, fontSize: 13 }} numberOfLines={2}>
+              {snippet(quoted)}
+            </Text>
+          </View>
+        ) : null}
         {images.length ? (
           <View style={styles.imgs}>
             {images.map((f) => (
-              <Image key={f.path} source={{ uri: f.path }} resizeMethod="resize" style={[styles.img, images.length === 1 && { width: 200, height: 200 }]} />
+              <Image key={f.path} source={{ uri: f.path }} resizeMethod="resize" style={[styles.img, images.length === 1 && { width: 232, height: 176 }]} />
             ))}
           </View>
         ) : null}
         {voice ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 8 }, images.length ? { paddingHorizontal: 10 } : null]}>
             <Icon name="wave" size={18} color={c.lime} />
             <Text style={{ color: c.bg, fontSize: 15, fontWeight: '600' }}>Голосовое</Text>
           </View>
         ) : null}
         {said ? <Text style={{ color: c.bg, opacity: 0.75, fontSize: 14 }}>{said}</Text> : null}
-        {m.text ? <Text style={{ color: c.bg, fontSize: 15, lineHeight: 21 }}>{m.text}</Text> : null}
-      </View>
+        {m.text ? <Text style={[{ color: c.bg, fontSize: 15, lineHeight: 21 }, images.length ? { paddingHorizontal: 10, paddingBottom: 6 } : null]}>{m.text}</Text> : null}
+      </Pressable>
 
-      {m.kind === 'pending' ? (
-        <View style={styles.status}>
-          <ActivityIndicator size="small" color={c.textDim} />
-          <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '600' }}>думаю…</Text>
-        </View>
-      ) : m.kind === 'error' ? (
-        <View style={styles.status}>
-          <Text style={{ color: c.danger, fontSize: 13, flex: 1 }}>Не получилось: {m.error}</Text>
-          <Chip label="Повторить" onPress={() => void retryChat(m.id)} />
-        </View>
-      ) : m.kind === 'save' ? (
-        <View style={{ gap: 6 }}>
-          {messageCards(m.card_ids).map((card) => {
-            const id = card.id;
-            const t = typeMeta(card.type);
-            const pending = card.state === 'pending' && !card.error;
-            const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
-            return (
-              <Pressable key={id} onPress={() => nav.push({ name: 'card', id })} style={styles.status} hitSlop={6}>
-                {pending ? <ActivityIndicator size="small" color={c.textDim} /> : <Icon name={failed ? 'alert' : 'check'} size={15} color={failed ? c.danger : c.text} />}
-                <Text style={{ color: pending ? c.textDim : failed ? c.danger : c.text, fontSize: 13.5, fontWeight: '600', flex: 1 }} numberOfLines={1}>
-                  {pending ? 'разбираю…' : failed ? 'Сохранил, но не разобрал' : `Сохранил: ${t.label} · ${card.title ?? 'без названия'}`}
-                </Text>
-              </Pressable>
-            );
-          })}
-          {!m.files.length && m.card_ids.some((id) => getCard(id)) ? (
+      <Pressable onLongPress={menu} delayLongPress={300} style={[styles.reply, { borderColor: c.border, backgroundColor: c.bg }]}>
+        {m.kind === 'pending' ? (
+          <View style={styles.status}>
+            <ActivityIndicator size="small" color={c.textDim} />
+            <Text style={{ color: c.textDim, fontSize: 14, fontWeight: '600' }}>думаю…</Text>
+          </View>
+        ) : m.kind === 'error' ? (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: c.danger, fontSize: 14 }}>Не получилось: {m.error}</Text>
             <View style={{ flexDirection: 'row' }}>
-              <Chip label="Нет, это вопрос" onPress={() => void redoAsQuestion(m.id)} />
+              <Chip label="Повторить" onPress={() => void retryChat(m.id)} />
             </View>
-          ) : null}
-        </View>
-      ) : (
-        <View style={{ gap: 8 }}>
-          <Text style={{ color: c.text, fontSize: 16, lineHeight: 22, fontWeight: '600' }}>{m.answer}</Text>
-          {m.action ? (
-            <View style={[styles.confirm, { borderColor: m.action.kind === 'delete' ? c.danger : c.line }]}>
-              <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }}>{m.action.summary}</Text>
-              {m.action_result ? (
-                <Text style={{ color: c.textDim, fontSize: 14, fontWeight: '600' }}>{m.action_result}</Text>
-              ) : (
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <Pressable
-                    onPress={async () => {
-                      try {
-                        setActionResult(m.id, await runAction(m.action!));
-                      } catch (e) {
-                        log('error', 'Команда из чата не выполнилась', e);
-                        setActionResult(m.id, `Не получилось: ${errorMessage(e)}`);
-                      }
-                    }}
-                    style={({ pressed }) => [styles.yes, { backgroundColor: m.action!.kind === 'delete' ? c.danger : c.text, opacity: pressed ? 0.8 : 1 }]}
-                  >
-                    <Text style={{ color: c.bg, fontWeight: '700', fontSize: 15 }}>{m.action.kind === 'delete' ? 'Да, удалить' : 'Да, сделать'}</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setActionResult(m.id, 'Отменено')} style={({ pressed }) => [styles.no, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}>
-                    <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>Отмена</Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
-          ) : null}
-          {(m.action?.cardIds.length ? m.action.cardIds : m.answer_ids).map((id) => {
-            const card = getCard(id);
-            return card ? (
-              <View key={id} style={{ marginHorizontal: -16 }}>
-                <CardRow card={card} swipe={false} onPress={() => nav.push({ name: 'card', id })} />
+          </View>
+        ) : m.kind === 'save' ? (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: c.text, fontSize: 15, lineHeight: 21 }}>{saveHeadline(cards)}</Text>
+            {cards.map((card) => (
+              <CardChip key={card.id} card={card} onPress={() => nav.push({ name: 'card', id: card.id })} />
+            ))}
+          </View>
+        ) : (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: c.text, fontSize: 15, lineHeight: 21 }}>{m.answer}</Text>
+            {m.action ? (
+              <View style={[styles.confirm, { borderColor: m.action.kind === 'delete' ? c.danger : c.line }]}>
+                <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }}>{m.action.summary}</Text>
+                {m.action_result ? (
+                  <Text style={{ color: c.textDim, fontSize: 14, fontWeight: '600' }}>{m.action_result}</Text>
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable
+                      onPress={async () => {
+                        try {
+                          setActionResult(m.id, await runAction(m.action!));
+                        } catch (e) {
+                          log('error', 'Команда из чата не выполнилась', e);
+                          setActionResult(m.id, `Не получилось: ${errorMessage(e)}`);
+                        }
+                      }}
+                      style={({ pressed }) => [styles.yes, { backgroundColor: m.action!.kind === 'delete' ? c.danger : c.text, opacity: pressed ? 0.8 : 1 }]}
+                    >
+                      <Text style={{ color: c.bg, fontWeight: '700', fontSize: 15 }}>{m.action.kind === 'delete' ? 'Да, удалить' : 'Да, сделать'}</Text>
+                    </Pressable>
+                    <Pressable onPress={() => setActionResult(m.id, 'Отменено')} style={({ pressed }) => [styles.no, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}>
+                      <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>Отмена</Text>
+                    </Pressable>
+                  </View>
+                )}
               </View>
-            ) : null;
-          })}
-          {!m.action ? (
-            <View style={{ flexDirection: 'row' }}>
-              <Chip label="Нет, просто сохрани" onPress={() => redoAsSave(m.id)} />
-            </View>
-          ) : null}
-        </View>
-      )}
+            ) : null}
+            {shown.map((card) => (
+              <CardChip key={card.id} card={card} onPress={() => nav.push({ name: 'card', id: card.id })} />
+            ))}
+          </View>
+        )}
+      </Pressable>
     </View>
   );
 });
@@ -228,7 +276,15 @@ function Chip({ label, onPress }: { label: string; onPress: () => void }) {
 }
 
 /** Строка ввода как в мессенджерах: скрепка, растущее поле, микрофон превращается в стрелку. */
-function Composer({ active, context, seed, onClearContext, bottom }: { active: boolean; context: ChatContext | null; seed: { text: string; files: SharedFile[]; n: number } | null; onClearContext: () => void; bottom: number }) {
+function Composer({ active, context, seed, onClearContext, replyTo, onClearReply, bottom }: {
+  active: boolean;
+  context: ChatContext | null;
+  seed: { text: string; files: SharedFile[]; n: number } | null;
+  onClearContext: () => void;
+  replyTo: ChatMessage | null;
+  onClearReply: () => void;
+  bottom: number;
+}) {
   const c = useColors();
   const input = useRef<TextInputInstance>(null);
   const [text, setText] = useState('');
@@ -273,11 +329,16 @@ function Composer({ active, context, seed, onClearContext, bottom }: { active: b
     })();
   }, [active]);
 
+  useEffect(() => {
+    if (replyTo) setTimeout(() => input.current?.focus(), 150);
+  }, [replyTo]);
+
   const canSend = !!text.trim() || files.length > 0;
 
   const send = () => {
     if (!canSend) return;
-    const payload = { text, files, context };
+    const payload = { text, files, context, replyTo: replyTo?.id ?? null };
+    onClearReply();
     setText('');
     setFiles([]);
     setAttach(false);
@@ -326,7 +387,8 @@ function Composer({ active, context, seed, onClearContext, bottom }: { active: b
     const uri = recorder.uri;
     if (mode === 'cancel' || !uri || !long) return;
     if (mode === 'send') {
-      void sendChat({ audioUri: uri, context });
+      void sendChat({ audioUri: uri, context, replyTo: replyTo?.id ?? null });
+      onClearReply();
       return;
     }
     setTranscribing(true);
@@ -385,6 +447,21 @@ function Composer({ active, context, seed, onClearContext, bottom }: { active: b
             </View>
           ) : null}
         </ScrollView>
+      ) : null}
+
+      {replyTo ? (
+        <View style={[styles.replyBar, { borderLeftColor: c.lime, backgroundColor: c.surface }]}>
+          <Icon name="undo" size={16} color={c.textDim} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: c.text, fontSize: 12.5, fontWeight: '700' }}>Ответ на сообщение</Text>
+            <Text style={{ color: c.textDim, fontSize: 13 }} numberOfLines={1}>
+              {snippet(replyTo)}
+            </Text>
+          </View>
+          <Pressable onPress={onClearReply} hitSlop={10} style={{ padding: 6 }}>
+            <Icon name="close" size={16} color={c.textDim} />
+          </Pressable>
+        </View>
       ) : null}
 
       {files.length ? (
@@ -473,9 +550,13 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 18, paddingBottom: 6 },
   title: { flex: 1, fontSize: 26, fontWeight: '800', letterSpacing: -1 },
   empty: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: 6, paddingBottom: 8 },
-  bubble: { alignSelf: 'flex-end', maxWidth: '85%', borderRadius: 20, borderBottomRightRadius: 6, paddingHorizontal: 14, paddingVertical: 10, gap: 6 },
+  bubble: { alignSelf: 'flex-end', maxWidth: '85%', borderRadius: 20, borderBottomRightRadius: 6, paddingHorizontal: 14, paddingVertical: 10, gap: 6, overflow: 'hidden' },
+  reply: { alignSelf: 'flex-start', maxWidth: '92%', minWidth: '60%', borderWidth: 1, borderRadius: 20, borderBottomLeftRadius: 6, padding: 14 },
+  quote: { borderLeftWidth: 3, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  cardChip: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, padding: 8, paddingRight: 12 },
+  replyBar: { flexDirection: 'row', alignItems: 'center', gap: 10, borderLeftWidth: 3, borderRadius: 10, paddingLeft: 12, paddingRight: 6, paddingVertical: 8 },
   imgs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  img: { width: 110, height: 110, borderRadius: 12 },
+  img: { width: 114, height: 114, borderRadius: 16 },
   status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, height: 32, justifyContent: 'center' },
   confirm: { borderWidth: 1.5, borderRadius: 20, padding: 14, gap: 12 },

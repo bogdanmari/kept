@@ -1,3 +1,4 @@
+import { syncFolderSoon } from './folder';
 import { File } from 'expo-file-system';
 import * as Network from 'expo-network';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -419,6 +420,7 @@ export async function processQueue(): Promise<void> {
     }
   } finally {
     running = false;
+    syncFolderSoon();
   }
 }
 

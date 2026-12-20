@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, Easing, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { allCards, searchCards, typeCounts, type Card } from '../../cards';
+import { allCards, createManualCard, searchCards, typeCounts, type Card } from '../../cards';
 import { CardRow, ROW_HEIGHT } from '../../components/CardRow';
 import { Icon, typeIconName } from '../../components/Icon';
 import { TextInput } from '../../components/Text';
@@ -15,15 +15,13 @@ import { DATA_TYPES } from '../../fields';
 import type { ChatContext } from '../../chat';
 import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
-import { ArchiveScreen } from '../ArchiveScreen';
 import { CalendarScreen } from '../CalendarScreen';
 import { MapScreen } from '../MapScreen';
-import { WantScreen } from '../WantScreen';
-import { cardsWord, spaceCards, spaceCounts, SPACES, SYSTEM_SPACES, Tile, type Ex } from './shared';
+import { cardsWord, spaceCards, spaceCounts, SPACES, Tile, type Ex } from './shared';
+import { SelectionBar, SelectionHeader, useSelection, type Selection } from '../../components/Selection';
 
 function titleOf(ex: Ex): string {
   if (ex.kind === 'cats') return 'Категории';
-  if (ex.kind === 'spaces') return 'Пространства';
   if (ex.kind === 'recent') return 'Все карточки';
   if (ex.kind === 'space') return SPACES.find((s) => s.id === ex.id)?.title ?? '';
   if (ex.kind === 'template') return getType(ex.id).plural;
@@ -32,7 +30,6 @@ function titleOf(ex: Ex): string {
 
 function placeholderOf(ex: Ex): string {
   if (ex.kind === 'cats') return 'Найти категорию';
-  if (ex.kind === 'spaces') return 'Найти пространство';
   return 'Найти карточку';
 }
 
@@ -122,6 +119,7 @@ export function Expanded({ stack, fromY, closing, onBack, onPush, onClosed }: {
   const insets = useSafeAreaInsets();
   const ex = stack[stack.length - 1];
   const p = useRef(new Animated.Value(0)).current;
+  const [sel, setSel] = useState<Selection | null>(null);
 
   useEffect(() => {
     Animated.timing(p, { toValue: 1, duration: 300, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
@@ -142,15 +140,19 @@ export function Expanded({ stack, fromY, closing, onBack, onPush, onClosed }: {
       style={[styles.panel, { top, backgroundColor: c.bg, borderTopLeftRadius: radius, borderTopRightRadius: radius }]}
     >
       <Animated.View style={{ flex: 1, opacity, transform: [{ translateY: shift }] }}>
-        <View style={[styles.head, { paddingTop: insets.top + 8 }]}>
-          <IconButton icon="back" onPress={onBack} />
-          <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
-            {titleOf(ex)}
-          </Text>
-          <Logo size={17} dim ring={false} />
-        </View>
-        <Body key={stack.length + ex.kind + ('id' in ex ? ex.id : '')} ex={ex} onPush={onPush} onBack={onBack} />
-        {ex.kind === 'type' || ex.kind === 'space' || ex.kind === 'recent' ? (
+        {sel ? (
+          <SelectionHeader sel={sel} topInset={insets.top} />
+        ) : (
+          <View style={[styles.head, { paddingTop: insets.top + 8 }]}>
+            <IconButton icon="back" onPress={onBack} />
+            <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
+              {titleOf(ex)}
+            </Text>
+            <Logo size={17} dim ring={false} />
+          </View>
+        )}
+        <Body key={stack.length + ex.kind + ('id' in ex ? ex.id : '')} ex={ex} onPush={onPush} onBack={onBack} onSel={setSel} />
+        {!sel && (ex.kind === 'type' || ex.kind === 'space' || ex.kind === 'recent') ? (
           <ChatFab bottom={insets.bottom} onPress={() => nav.push({ name: 'chat', context: contextOf(ex) })} />
         ) : null}
       </Animated.View>
@@ -158,7 +160,7 @@ export function Expanded({ stack, fromY, closing, onBack, onPush, onClosed }: {
   );
 }
 
-function Body({ ex, onPush, onBack }: { ex: Ex; onPush: (e: Ex) => void; onBack: () => void }) {
+function Body({ ex, onPush, onBack, onSel }: { ex: Ex; onPush: (e: Ex) => void; onBack: () => void; onSel: (s: Selection | null) => void }) {
   const c = useColors();
   const nav = useNav();
   const [q, setQ] = useState('');
@@ -191,11 +193,11 @@ function Body({ ex, onPush, onBack }: { ex: Ex; onPush: (e: Ex) => void; onBack:
     );
   }
 
-  if (ex.kind === 'space' && (ex.id === 'favorite' || ex.id === 'hidden')) {
+  if (ex.kind === 'space' && (ex.id === 'favorite' || ex.id === 'hidden' || ex.id === 'archive')) {
     return (
       <Animated.View style={{ flex: 1, opacity: fade }}>
         {search}
-        <Cards q={q} type={null} space={ex.id} onOpen={(id) => nav.push({ name: 'card', id })} />
+        <Cards q={q} type={null} space={ex.id} onOpen={(id) => nav.push({ name: 'card', id })} onSel={onSel} />
       </Animated.View>
     );
   }
@@ -203,7 +205,7 @@ function Body({ ex, onPush, onBack }: { ex: Ex; onPush: (e: Ex) => void; onBack:
   if (ex.kind === 'space') {
     return (
       <Animated.View style={{ flex: 1, opacity: fade }}>
-        {ex.id === 'want' ? <WantScreen bare /> : ex.id === 'calendar' ? <CalendarScreen bare /> : ex.id === 'map' ? <MapScreen bare /> : <ArchiveScreen bare />}
+        {ex.id === 'calendar' ? <CalendarScreen bare /> : <MapScreen bare />}
       </Animated.View>
     );
   }
@@ -212,11 +214,9 @@ function Body({ ex, onPush, onBack }: { ex: Ex; onPush: (e: Ex) => void; onBack:
     <Animated.View style={{ flex: 1, opacity: fade }}>
       {search}
       {ex.kind === 'cats' ? (
-        <Categories q={q} onOpen={(id, empty) => onPush(empty ? { kind: 'template', id } : { kind: 'type', id })} onSpace={(id) => onPush({ kind: 'space', id })} />
-      ) : ex.kind === 'spaces' ? (
-        <Spaces q={q} onOpen={(id) => onPush({ kind: 'space', id })} />
+        <Categories q={q} onOpen={(id, empty) => (empty ? nav.push({ name: 'card', id: createManualCard(id), draft: true }) : onPush({ kind: 'type', id }))} onSpace={(id) => onPush({ kind: 'space', id })} />
       ) : (
-        <Cards q={q} type={ex.kind === 'type' ? ex.id : null} onOpen={(id) => nav.push({ name: 'card', id })} />
+        <Cards q={q} type={ex.kind === 'type' ? ex.id : null} onOpen={(id) => nav.push({ name: 'card', id })} onSel={onSel} />
       )}
     </Animated.View>
   );
@@ -235,21 +235,10 @@ function rowsOf(items: React.ReactNode[]) {
   ));
 }
 
-/** Плитки в два столбца; «rest» — под тонкой линией в конце (архив, пустые категории). */
-function Grid({ items, rest }: { items: React.ReactNode[]; rest?: React.ReactNode[] }) {
-  const c = useColors();
-  return (
-    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, paddingBottom: 80, gap: 10 }}>
-      {rowsOf(items)}
-      {rest?.length ? <View style={{ height: 1, backgroundColor: c.border, marginVertical: 8 }} /> : null}
-      {rest?.length ? rowsOf(rest) : null}
-    </ScrollView>
-  );
-}
-
 function Categories({ q, onOpen, onSpace }: { q: string; onOpen: (id: string, empty: boolean) => void; onSpace: (id: Space) => void }) {
+  const c = useColors();
   const counts = useLive(() => typeCounts()) ?? new Map<string, number>();
-  const archived = useLive(() => spaceCounts().archive) ?? 0;
+  const sc = useLive(() => spaceCounts());
   const types = useMemo(
     () =>
       allTypes()
@@ -258,54 +247,92 @@ function Categories({ q, onOpen, onSpace }: { q: string; onOpen: (id: string, em
         .sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0)),
     [counts, q],
   );
-  const tile = (t: (typeof types)[number]) => {
-    const n = counts.get(t.id) ?? 0;
-    return <Tile key={t.id} muted={!n} icon={typeIconName(t)} title={t.plural} sub={n ? `${n} ${cardsWord(n)}` : 'пока пусто'} onPress={() => onOpen(t.id, !n)} />;
-  };
-  // Под линией: архив первым, потом пустые категории
-  const archiveTile = <Tile key="__archive" muted icon="archive" title="Архив" sub={`${archived} ${cardsWord(archived)}`} onPress={() => onSpace('archive')} />;
-  const showArchive = !q.trim() || norm('архив').includes(norm(q));
-  return <Grid items={types.filter((t) => counts.get(t.id)).map(tile)} rest={[...(showArchive ? [archiveTile] : []), ...types.filter((t) => !counts.get(t.id)).map(tile)]} />;
+  const match = (w: string) => !q.trim() || norm(w).includes(norm(q));
+  const full = types.filter((t) => counts.get(t.id));
+  const empty = types.filter((t) => !counts.get(t.id));
+  const fav = sc?.favorite ?? 0;
+  const system = [
+    { id: 'archive' as Space, title: 'Архив', icon: 'archive' as const, n: sc?.archive ?? 0 },
+    { id: 'hidden' as Space, title: 'Скрытое', icon: 'eyeoff' as const, n: sc?.hidden ?? 0 },
+  ].filter((x) => match(x.title));
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, paddingBottom: 100, gap: 10 }}>
+      {match('Избранное') ? (
+        <Pressable onPress={() => onSpace('favorite')} style={({ pressed }) => [styles.favRow, { backgroundColor: c.surface, opacity: pressed ? 0.6 : 1 }]}>
+          <Icon name="star" size={20} color={c.text} />
+          <Text style={{ flex: 1, fontSize: 17, fontWeight: '700', color: c.text }}>Избранное</Text>
+          <Text style={{ fontSize: 14, color: c.textDim }}>{fav}</Text>
+        </Pressable>
+      ) : null}
+      {rowsOf(
+        full.map((t) => {
+          const n = counts.get(t.id) ?? 0;
+          return <Tile key={t.id} icon={typeIconName(t)} title={t.plural} sub={`${n} ${cardsWord(n)}`} onPress={() => onOpen(t.id, false)} />;
+        }),
+      )}
+      {system.length ? <Text style={[styles.group, { color: c.textDim }]}>Служебное</Text> : null}
+      {rowsOf(system.map((x) => <Tile key={x.id} icon={x.icon} title={x.title} sub={`${x.n} ${cardsWord(x.n)}`} onPress={() => onSpace(x.id)} />))}
+      {empty.length ? <Text style={[styles.group, { color: c.textDim }]}>Пока пустые</Text> : null}
+      {empty.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {empty.map((t) => (
+            <Pressable key={t.id} onPress={() => onOpen(t.id, true)} style={({ pressed }) => [styles.emptyChip, { borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: c.textDim }}>{t.plural}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </ScrollView>
+  );
 }
 
-function Spaces({ q, onOpen }: { q: string; onOpen: (id: Space) => void }) {
-  const count = useLive(() => spaceCounts());
-  const tile = (s: (typeof SPACES)[number]) => {
-    const n = count?.[s.id] ?? 0;
-    return <Tile key={s.id} muted={SYSTEM_SPACES.includes(s.id)} icon={s.icon} title={s.title} sub={`${n} ${cardsWord(n)}`} onPress={() => onOpen(s.id)} />;
-  };
-  const shown = SPACES.filter((s) => !q.trim() || norm(s.title).includes(norm(q)));
-  return <Grid items={shown.filter((s) => !SYSTEM_SPACES.includes(s.id)).map(tile)} rest={shown.filter((s) => SYSTEM_SPACES.includes(s.id)).map(tile)} />;
-}
-
-function Cards({ q, type, space, onOpen }: { q: string; type: string | null; space?: Space; onOpen: (id: string) => void }) {
+function Cards({ q, type, space, onOpen, onSel }: { q: string; type: string | null; space?: Space; onOpen: (id: string) => void; onSel: (s: Selection | null) => void }) {
   const c = useColors();
   const all = useLive(() => (space ? spaceCards(space) : allCards(false)), [space]) ?? [];
   const found = useLive(
-    () => (q.trim() ? searchCards(q, { archived: space === 'hidden' ? null : false, types: type ? [type] : [], period: 'all', hidden: space === 'hidden' }) : null),
+    () =>
+      q.trim()
+        ? searchCards(q, { archived: space === 'archive' ? true : space === 'hidden' ? null : false, types: type ? [type] : [], period: 'all', hidden: space === 'hidden' })
+        : null,
     [q, type, space],
   );
-  const scoped = found && space ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found;
+  const scoped = found && space && space !== 'archive' ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found;
   const data: Card[] = scoped ?? (type ? all.filter((x) => x.type === type) : all);
+  const ids = useMemo(() => data.map((x) => x.id), [data]);
+  const sel = useSelection(ids);
+  useEffect(() => onSel(sel.on ? sel : null), [sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onSel(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <FlatList
-      data={data}
-      keyExtractor={(x) => x.id}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      initialNumToRender={14}
-      maxToRenderPerBatch={16}
-      windowSize={11}
-      getItemLayout={(_, i) => ({ length: ROW_HEIGHT, offset: 8 + ROW_HEIGHT * i, index: i })}
-      contentContainerStyle={{ paddingTop: 8, paddingBottom: 60 }}
-      renderItem={({ item }) => <CardRow card={item} onPress={() => onOpen(item.id)} />}
-      ListEmptyComponent={q.trim() ? <Empty icon="search" title="Ничего не нашлось" /> : <Empty icon="spark" title="Пока пусто" />}
-      ListFooterComponent={
-        data.length ? (
-          <Text style={{ textAlign: 'center', color: c.textDim, marginTop: 16, fontSize: 12 }}>Смахни карточку влево: «В архив» или «Удалить»</Text>
-        ) : undefined
-      }
-    />
+    <View style={{ flex: 1 }}>
+      <FlatList
+        data={data}
+        extraData={sel}
+        keyExtractor={(x) => x.id}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        initialNumToRender={14}
+        maxToRenderPerBatch={16}
+        windowSize={11}
+        getItemLayout={(_, i) => ({ length: ROW_HEIGHT, offset: 8 + ROW_HEIGHT * i, index: i })}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 110 }}
+        renderItem={({ item }) => (
+          <CardRow
+            card={item}
+            selecting={sel.on}
+            selected={sel.ids.has(item.id)}
+            onLongPress={() => (sel.on ? sel.toggle(item.id) : sel.start(item.id))}
+            onPress={() => (sel.on ? sel.toggle(item.id) : onOpen(item.id))}
+          />
+        )}
+        ListEmptyComponent={q.trim() ? <Empty icon="search" title="Ничего не нашлось" /> : <Empty icon={space === 'archive' ? 'archive' : 'spark'} title="Пока пусто" />}
+        ListFooterComponent={
+          data.length && !sel.on ? (
+            <Text style={{ textAlign: 'center', color: c.textDim, marginTop: 16, fontSize: 12 }}>Смахни карточку влево или долго нажми, чтобы выбрать несколько</Text>
+          ) : undefined
+        }
+      />
+      {sel.on ? <SelectionBar sel={sel} archived={space === 'archive'} /> : null}
+    </View>
   );
 }
 
@@ -314,6 +341,9 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 18 },
   title: { flex: 1, fontSize: 26, fontWeight: '800', letterSpacing: -1 },
   search: { marginHorizontal: 16, marginTop: 12, height: 46, borderRadius: 23, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 6 },
+  favRow: { height: 60, borderRadius: 20, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 },
+  group: { fontSize: 13, fontWeight: '600', marginTop: 14, marginBottom: 2, marginLeft: 4 },
+  emptyChip: { height: 36, borderRadius: 18, borderWidth: 1, paddingHorizontal: 14, justifyContent: 'center' },
   field: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1 },
   del: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 25, borderWidth: 1.5, marginHorizontal: 20, marginTop: 28 },
   fab: { position: 'absolute', right: 18, width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', elevation: 8, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 8 } },

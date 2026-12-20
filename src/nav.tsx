@@ -3,10 +3,10 @@ import type { ShareIntent } from 'expo-share-intent';
 import type { ChatContext } from './chat';
 import type { SharedFile } from './originals';
 
-export type Space = 'favorite' | 'want' | 'calendar' | 'map' | 'archive' | 'hidden';
+export type Space = 'favorite' | 'calendar' | 'map' | 'archive' | 'hidden';
 
 export type Overlay = { k?: number; leaving?: boolean } & (
-  | { name: 'card'; id: string }
+  | { name: 'card'; id: string; draft?: boolean }
   | { name: 'capture'; share?: ShareIntent | null; voice?: boolean }
   | { name: 'space'; space: Space }
   | { name: 'pickLocation'; cardId: string }
@@ -15,6 +15,7 @@ export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'journal' }
   | { name: 'photo'; cardId: string }
   | { name: 'ask' }
+  | { name: 'search'; filter?: string | null }
   | { name: 'chat'; context?: ChatContext | null; focusId?: string | null; prefill?: { text?: string | null; files?: SharedFile[] } | null }
 );
 

@@ -27,6 +27,8 @@ export type ChatMessage = {
   action_result: string | null;
   error: string | null;
   context: ChatContext | null;
+  /** Ответ на это сообщение (как реплай в мессенджерах). */
+  reply_to: string | null;
 };
 
 type Row = Omit<ChatMessage, 'files' | 'card_ids' | 'answer_ids' | 'action' | 'context' | 'kind'> & {
@@ -78,31 +80,41 @@ function update(id: string, patch: Partial<Record<keyof Row, unknown>>) {
   notifyChange();
 }
 
-function getMessage(id: string): ChatMessage | null {
+export function getMessage(id: string): ChatMessage | null {
   const r = db().getFirstSync<Row>('SELECT * FROM chat WHERE id = ?', id);
   return r ? fromRow(r) : null;
 }
 
 // Явный вопрос или просьба. Всё остальное по умолчанию сохраняется.
 const ASK_RE =
-  /^(найди|найти|покажи|показать|где|когда|что|чем|какой|какая|какое|какие|сколько|есть ли|куда|кто|почему|зачем|напомни мне,? что|удали|удалить|поменяй|измени|исправь|перенеси|переименуй|убери|верни|архивируй|отметь|создай (тип|категори)|заведи (тип|категори)|сделай (тип|категори))(\s|$|[,.:!?])/i;
+  /^(добавь (поле|оценк|рейтинг)|найди|найти|покажи|показать|где|когда|что|чем|какой|какая|какое|какие|сколько|есть ли|куда|кто|почему|зачем|напомни мне,? что|удали|удалить|поменяй|измени|исправь|перенеси|переименуй|убери|верни|архивируй|отметь|создай (тип|категори)|заведи (тип|категори)|сделай (тип|категори))(\s|$|[,.:!?])/i;
 
 export function looksLikeQuestion(text: string): boolean {
   const t = text.trim();
   return t.endsWith('?') || ASK_RE.test(t);
 }
 
-function history(): QA[] {
+function toQA(m: ChatMessage): QA {
+  return m.kind === 'save'
+    ? { question: m.text || m.question || 'голосовое', answer: `Сохранил: ${messageCards(m.card_ids).map((x) => x.title ?? 'без названия').join(', ')}`, cardIds: messageCards(m.card_ids).map((x) => x.id) }
+    : { question: m.question || m.text || '', answer: m.answer ?? '', cardIds: m.action?.cardIds.length ? m.action.cardIds : m.answer_ids };
+}
+
+function history(replyTo?: ChatMessage | null): QA[] {
   // Последние сообщения и карточки, которые Kept в них показал или сохранил: «удали эту заметку» понятно, о какой речь
-  return chatMessages(12)
-    .filter((m) => (m.kind === 'ask' && m.answer) || (m.kind === 'save' && m.card_ids.length))
+  const recent = chatMessages(12)
+    .filter((m) => m.id !== replyTo?.id && ((m.kind === 'ask' && m.answer) || (m.kind === 'save' && m.card_ids.length)))
     .slice(0, 8)
     .reverse()
-    .map((m) =>
-      m.kind === 'save'
-        ? { question: m.text || m.question || 'голосовое', answer: `Сохранил: ${messageCards(m.card_ids).map((x) => x.title ?? 'без названия').join(', ')}`, cardIds: messageCards(m.card_ids).map((x) => x.id) }
-        : { question: m.question || m.text || '', answer: m.answer!, cardIds: m.action?.cardIds.length ? m.action.cardIds : m.answer_ids },
-    );
+    .map(toQA);
+  // Реплай: сообщение, на которое отвечают, идёт последним — оно и есть «это»
+  if (replyTo) recent.push({ ...toQA(replyTo), question: `[человек отвечает именно на это сообщение] ${toQA(replyTo).question}` });
+  return recent;
+}
+
+/** Карточки сообщения: сохранённые из него или показанные в ответе. */
+export function cardsOfMessage(m: ChatMessage): string[] {
+  return m.kind === 'save' ? messageCards(m.card_ids).map((x) => x.id) : m.action?.cardIds.length ? m.action.cardIds : m.answer_ids;
 }
 
 function save(msgId: string, input: { text?: string | null; files?: SharedFile[]; audioUri?: string | null }) {
@@ -123,8 +135,8 @@ function save(msgId: string, input: { text?: string | null; files?: SharedFile[]
   void processQueue();
 }
 
-async function ask(msgId: string, input: { text?: string | null; audioUri?: string | null }, context: ChatContext | null, decide: boolean) {
-  const r = await askMemory(input, history(), { scope: context?.cardIds ?? null, decide });
+async function ask(msgId: string, input: { text?: string | null; audioUri?: string | null }, context: ChatContext | null, decide: boolean, replyTo?: ChatMessage | null) {
+  const r = await askMemory(input, history(replyTo), { scope: context?.cardIds ?? null, decide });
   if (r.intent === 'save') {
     update(msgId, { question: r.question });
     save(msgId, { audioUri: input.audioUri, text: input.text });
@@ -132,7 +144,7 @@ async function ask(msgId: string, input: { text?: string | null; audioUri?: stri
   }
   update(msgId, { kind: 'ask', question: r.question, answer: r.answer, answer_ids: r.cardIds, action: r.action ?? null, error: null });
   // Напоминание и смену вида показа делаем сразу: это легко отменить, спрашивать «да» незачем
-  if (r.action && (r.action.kind === 'remind' || r.action.kind === 'set_display')) {
+  if (r.action && (r.action.kind === 'remind' || r.action.kind === 'set_display' || r.action.kind === 'add_field')) {
     try {
       update(msgId, { action_result: await runAction(r.action) });
     } catch (e) {
@@ -152,18 +164,22 @@ export function messageCards(cardIds: string[]): Card[] {
 }
 
 /** Отправка из чата. Вложения и ссылки сохраняются всегда; текст — если это не явный вопрос; голос решает ИИ. */
-export async function sendChat(input: { text?: string | null; files?: SharedFile[]; audioUri?: string | null; context?: ChatContext | null; forceAsk?: boolean }): Promise<void> {
+export async function sendChat(input: { text?: string | null; files?: SharedFile[]; audioUri?: string | null; context?: ChatContext | null; forceAsk?: boolean; replyTo?: string | null }): Promise<void> {
   const id = ulid();
   const text = input.text?.trim() || null;
   const files = input.files ?? [];
+  const replyTo = input.replyTo ? getMessage(input.replyTo) : null;
   db().runSync(
-    'INSERT INTO chat(id, created_at, text, files, audio_path, kind, context) VALUES (?,?,?,?,?,?,?)',
-    id, nowIso(), text, JSON.stringify(files), input.audioUri ?? null, 'pending', input.context ? JSON.stringify(input.context) : null,
+    'INSERT INTO chat(id, created_at, text, files, audio_path, kind, context, reply_to) VALUES (?,?,?,?,?,?,?,?)',
+    id, nowIso(), text, JSON.stringify(files), input.audioUri ?? null, 'pending', input.context ? JSON.stringify(input.context) : null, replyTo?.id ?? null,
   );
   notifyChange();
   try {
     if (files.length) save(id, { text, files });
-    else if (input.audioUri) await ask(id, { audioUri: input.audioUri }, input.context ?? null, !input.context);
+    else if (replyTo) {
+      // Ответ на старое сообщение: ИИ видит его и его карточки, сам решает — команда это, вопрос или новое сохранение
+      await ask(id, input.audioUri ? { audioUri: input.audioUri } : { text }, input.context ?? null, !(text && looksLikeQuestion(text)), replyTo);
+    } else if (input.audioUri) await ask(id, { audioUri: input.audioUri }, input.context ?? null, !input.context);
     else if (text && (input.forceAsk || input.context || looksLikeQuestion(text))) await ask(id, { text }, input.context ?? null, false);
     else save(id, { text });
   } catch (e) {
@@ -206,7 +222,7 @@ export async function retryChat(id: string) {
   update(id, { kind: 'pending', error: null });
   try {
     if (m.files.length || (!m.audio_path && m.text && !m.context && !looksLikeQuestion(m.text))) save(id, { text: m.text, files: m.files });
-    else await ask(id, { text: m.text, audioUri: m.text ? null : m.audio_path }, m.context, !!m.audio_path && !m.context);
+    else await ask(id, { text: m.text, audioUri: m.text ? null : m.audio_path }, m.context, !!m.audio_path && !m.context, m.reply_to ? getMessage(m.reply_to) : null);
   } catch (e) {
     update(id, { kind: 'error', error: errorMessage(e) });
   }

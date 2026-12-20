@@ -169,7 +169,7 @@ export function SettingsScreen() {
           <Line
             icon="project"
             title={folderBusy ? 'Обновляю папку…' : 'Открыть папку приложения'}
-            sub={savedFolder() ? 'Оригиналы и карточки в обычной папке телефона' : 'Сначала выбери, где её держать, например «Документы/Kept»'}
+            sub={savedFolder() ? 'Документы/Kept: оригиналы и карточки, обновляется сама' : 'Нужно один раз разрешить доступ к «Документам»'}
             onPress={async () => {
               if (folderBusy) return;
               setFolderBusy(true);

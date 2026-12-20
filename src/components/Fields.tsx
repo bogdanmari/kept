@@ -1,5 +1,5 @@
 // Показ и правка значений полей по их типу данных. Хранение одно, показ — из готового набора.
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Defs, ClipPath, Path, Rect, G } from 'react-native-svg';
 import { Text, TextInput } from './Text';
@@ -27,12 +27,23 @@ import { parseLocal, toLocalDate, toLocalDateTime, hasTime } from '../lib/dates'
 import { pickDateTime } from '../lib/pickDate';
 import { useColors } from '../theme';
 
+/** Внутри блока полей карточки поля ввода — белые скруглённые плашки, а не подчёркивание. */
+export const BoxedInputs = createContext(false);
+
+function useInputStyle(focused = false) {
+  const c = useColors();
+  const boxed = useContext(BoxedInputs);
+  return boxed
+    ? [styles.boxInput, { backgroundColor: c.bg, borderColor: focused ? c.line : 'transparent' }]
+    : [styles.input, { borderColor: focused ? c.line : c.border }];
+}
+
 type F = Pick<FieldDef, 'dtype' | 'display' | 'unit' | 'options' | 'label'>;
 
 const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z';
 
 /** Пять звёзд, заполненных на нужный процент. С onPick звёзды нажимаются (каждая = 20%). */
-export function Stars({ percent, size = 22, onPick }: { percent: number; size?: number; onPick?: (p: number | null) => void }) {
+export function Stars({ percent, size = 22, onPick, ink }: { percent: number; size?: number; onPick?: (p: number | null) => void; ink?: boolean }) {
   const c = useColors();
   const w = size * 5 + 4 * 4;
   const fillW = (Math.max(0, Math.min(100, percent)) / 100) * 5;
@@ -50,13 +61,13 @@ export function Stars({ percent, size = 22, onPick }: { percent: number; size?: 
       </Defs>
       {stars.map((i) => (
         <G key={i} transform={`translate(${i * (size + 4)} 0) scale(${size / 24})`}>
-          <Path d={STAR} fill={c.surfaceAlt} stroke={c.text} strokeWidth={1.4} strokeLinejoin="round" />
+          <Path d={STAR} fill={ink ? c.border : c.surfaceAlt} stroke={ink ? 'none' : c.text} strokeWidth={1.4} strokeLinejoin="round" />
         </G>
       ))}
       <G clipPath={`url(#${id})`}>
         {stars.map((i) => (
           <G key={i} transform={`translate(${i * (size + 4)} 0) scale(${size / 24})`}>
-            <Path d={STAR} fill={c.lime} stroke={c.text} strokeWidth={1.4} strokeLinejoin="round" />
+            <Path d={STAR} fill={ink ? c.text : c.lime} stroke={ink ? 'none' : c.text} strokeWidth={1.4} strokeLinejoin="round" />
           </G>
         ))}
       </G>
@@ -92,10 +103,10 @@ function Bar({ value, height = 8 }: { value: number; height?: number }) {
   );
 }
 
-function Pill({ label, icon, onPress }: { label: string; icon?: 'link' | 'image' | 'person'; onPress?: () => void }) {
+function Pill({ label, icon, onPress, light }: { label: string; icon?: 'link' | 'image' | 'person'; onPress?: () => void; light?: boolean }) {
   const c = useColors();
   return (
-    <Pressable disabled={!onPress} onPress={onPress} style={[styles.pill, { backgroundColor: c.surface }]}>
+    <Pressable disabled={!onPress} onPress={onPress} style={({ pressed }) => [styles.pill, { backgroundColor: light ? c.bg : c.surface, opacity: pressed ? 0.6 : 1 }, light && styles.pillSm]}>
       {icon ? <Icon name={icon} size={14} color={c.text} /> : null}
       <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }} numberOfLines={1}>
         {label}
@@ -104,18 +115,23 @@ function Pill({ label, icon, onPress }: { label: string; icon?: 'link' | 'image'
   );
 }
 
-function Person({ name, plain }: { name: string; plain?: boolean }) {
+function Person({ name, plain, light, onTap }: { name: string; plain?: boolean; light?: boolean; onTap?: (v: string) => void }) {
   const c = useColors();
   if (plain) return <Text style={[styles.text, { color: c.text }]}>{name}</Text>;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: light ? 'flex-end' : 'flex-start' }}>
       {parseList(name).map((n) => (
-        <View key={n} style={[styles.pill, { backgroundColor: c.surface, paddingLeft: 4 }]}>
+        <Pressable
+          key={n}
+          disabled={!onTap}
+          onPress={() => onTap?.(n)}
+          style={({ pressed }) => [styles.pill, { backgroundColor: light ? c.bg : c.surface, paddingLeft: 4, opacity: pressed ? 0.6 : 1 }, light && styles.pillSm]}
+        >
           <View style={[styles.avatar, { backgroundColor: c.text }]}>
             <Text style={{ color: c.lime, fontSize: 12, fontWeight: '800' }}>{n.trim().charAt(0).toUpperCase()}</Text>
           </View>
           <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>{n}</Text>
-        </View>
+        </Pressable>
       ))}
     </View>
   );
@@ -146,10 +162,76 @@ export function Checklist({ items, onToggle, compact }: { items: CheckItem[]; on
 }
 
 /** Красивый показ значения по типу данных и выбранному виду. */
-export function FieldValue({ f, value, onChange }: { f: F; value: unknown; onChange?: (v: unknown) => void }) {
+/** compact — строка в блоке полей карточки: значение справа, плашки светлые и нажимаются (onTap → поиск). */
+export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value: unknown; onChange?: (v: unknown) => void; compact?: boolean; onTap?: (v: string) => void }) {
   const c = useColors();
   if (isEmptyValue(value)) return null;
   const display = displayOf(f);
+  if (compact) {
+    const strong = [styles.strong, { color: c.text }];
+    switch (f.dtype) {
+      case 'rating': {
+        const p = parseRating(value);
+        if (p === null) break;
+        if (display === 'stars') return <Stars percent={p} size={16} ink onPick={onChange ? (v) => onChange(v) : undefined} />;
+        const t = valueText(f, p);
+        const m = /^(.*?)(\s*\/\s*\d+)$/.exec(t);
+        return m ? (
+          <Text style={strong}>
+            {m[1]}
+            <Text style={{ color: c.textDim, fontWeight: '500' }}> / {m[2].replace(/[\s/]/g, '')}</Text>
+          </Text>
+        ) : (
+          <Text style={strong}>{t}</Text>
+        );
+      }
+      case 'date':
+        if (typeof value !== 'string') break;
+        return (
+          <Text style={strong}>
+            {relativeDay(value).charAt(0).toUpperCase() + relativeDay(value).slice(1)}
+            <Text style={{ fontWeight: '500' }}>, {fullDate(value)}</Text>
+          </Text>
+        );
+      case 'person':
+        return <Person name={String(value)} light onTap={onTap} />;
+      case 'one_of': {
+        const v = String(parseValue('one_of', value) ?? value);
+        return <Pill label={v} light onPress={onTap ? () => onTap(v) : undefined} />;
+      }
+      case 'many_of':
+        return (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
+            {parseList(value).map((x) => (
+              <Pill key={x} label={x} light onPress={onTap ? () => onTap(x) : undefined} />
+            ))}
+          </View>
+        );
+      case 'link': {
+        const url = String(value);
+        return (
+          <Text style={[strong, { textDecorationLine: 'underline' }]} numberOfLines={1} onPress={() => void Linking.openURL(/^https?:/i.test(url) ? url : `https://${url}`).catch(() => {})}>
+            {valueText(f, url)}
+          </Text>
+        );
+      }
+      case 'place':
+        return (
+          <Text style={strong} onPress={onTap ? () => onTap(String(value)) : undefined}>
+            {String(value)}
+          </Text>
+        );
+      case 'checklist':
+      case 'text':
+        break;
+      default:
+        return (
+          <Text style={[strong, { textAlign: 'right' }]}>
+            {valueText(f, value)}
+          </Text>
+        );
+    }
+  }
   switch (f.dtype) {
     case 'rating': {
       const p = parseRating(value);
@@ -280,11 +362,12 @@ export function FieldValue({ f, value, onChange }: { f: F; value: unknown; onCha
 /** Правка значения: свой способ ввода для каждого типа данных. */
 export function FieldEditor({ f, value, onChange }: { f: F; value: unknown; onChange: (v: unknown) => void }) {
   const c = useColors();
+  const boxed = useContext(BoxedInputs);
   switch (f.dtype) {
     case 'rating':
       return (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 }}>
-          <Stars percent={parseRating(value) ?? 0} size={30} onPick={onChange} />
+        <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 }, boxed && { backgroundColor: c.bg, borderRadius: 12, paddingHorizontal: 12, minHeight: 44 }]}>
+          <Stars percent={parseRating(value) ?? 0} size={boxed ? 22 : 30} ink={boxed} onPick={onChange} />
           {!isEmptyValue(value) ? (
             <Pressable onPress={() => onChange(null)} hitSlop={8}>
               <Text style={{ color: c.textDim, fontWeight: '600' }}>Убрать</Text>
@@ -370,6 +453,7 @@ function TextEdit({ f, value, onChange }: { f: F; value: unknown; onChange: (v: 
   const [text, setText] = useState(initial);
   const [focused, setFocused] = useState(false);
   const hint = DATA_TYPES[f.dtype].hint;
+  const inputStyle = useInputStyle(focused);
   return (
     <TextInput
       value={focused ? text : initial}
@@ -387,22 +471,24 @@ function TextEdit({ f, value, onChange }: { f: F; value: unknown; onChange: (v: 
       autoCapitalize={f.dtype === 'link' ? 'none' : 'sentences'}
       placeholder={f.dtype === 'string' || f.dtype === 'text' ? '—' : hint}
       placeholderTextColor={c.textDim}
-      style={[styles.input, { color: c.text, borderColor: focused ? c.line : c.border }]}
+      style={[...inputStyle, { color: c.text }]}
     />
   );
 }
 
 function DateEdit({ value, onChange, dateOnly, placeholder }: { value: string | null; onChange: (v: unknown) => void; dateOnly?: boolean; placeholder?: string }) {
   const c = useColors();
+  const inputStyle = useInputStyle();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <Pressable
         onPress={() =>
           pickDateTime(parseLocal(value) ?? new Date(), hasTime(value), (d, withTime) => onChange(withTime ? toLocalDateTime(d) : toLocalDate(d)), !dateOnly)
         }
-        style={[styles.input, { flex: 1, borderColor: c.border, justifyContent: 'center' }]}
+        style={[...inputStyle, { flex: 1, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 8 }]}
       >
-        <Text style={{ color: value ? c.text : c.textDim, fontSize: 16 }}>{value ? fullDate(value) : placeholder ?? 'Выбрать дату'}</Text>
+        <Icon name="cal" size={16} color={c.textDim} />
+        <Text style={{ color: value ? c.text : c.textDim, fontSize: 16, flex: 1 }}>{value ? fullDate(value) : placeholder ?? 'Выбрать дату'}</Text>
       </Pressable>
       {value ? (
         <Pressable onPress={() => onChange(null)} hitSlop={8}>
@@ -415,6 +501,7 @@ function DateEdit({ value, onChange, dateOnly, placeholder }: { value: string | 
 
 function ListEdit({ items, options, onChange }: { items: string[]; options: string[]; onChange: (l: string[]) => void }) {
   const c = useColors();
+  const inputStyle = useInputStyle();
   const [text, setText] = useState('');
   const add = () => {
     const v = text.trim();
@@ -447,7 +534,7 @@ function ListEdit({ items, options, onChange }: { items: string[]; options: stri
         onBlur={add}
         placeholder="Добавить…"
         placeholderTextColor={c.textDim}
-        style={[styles.input, { color: c.text, borderColor: c.border }]}
+        style={[...inputStyle, { color: c.text }]}
       />
     </View>
   );
@@ -455,6 +542,7 @@ function ListEdit({ items, options, onChange }: { items: string[]; options: stri
 
 function ChecklistEdit({ items, onChange }: { items: CheckItem[]; onChange: (l: CheckItem[]) => void }) {
   const c = useColors();
+  const inputStyle = useInputStyle();
   const [text, setText] = useState('');
   const add = () => {
     const v = text.trim();
@@ -480,9 +568,9 @@ function ChecklistEdit({ items, onChange }: { items: CheckItem[]; onChange: (l: 
         onSubmitEditing={add}
         onBlur={add}
         blurOnSubmit={false}
-        placeholder="+ Пункт"
+        placeholder="Добавить пункт"
         placeholderTextColor={c.textDim}
-        style={[styles.input, { color: c.text, borderColor: c.border }]}
+        style={[...inputStyle, { color: c.text }]}
       />
     </View>
   );
@@ -492,9 +580,12 @@ const styles = StyleSheet.create({
   text: { fontSize: 17, lineHeight: 23 },
   big: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, borderRadius: 16, paddingHorizontal: 12 },
+  pillSm: { height: 30, borderRadius: 15, paddingHorizontal: 10 },
+  strong: { fontSize: 15, fontWeight: '700' },
   avatar: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 32 },
   box: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   choice: { height: 36, borderRadius: 18, borderWidth: 1, paddingHorizontal: 14, justifyContent: 'center' },
+  boxInput: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, minHeight: 44 },
   input: { borderBottomWidth: 1.5, paddingHorizontal: 0, paddingVertical: 8, fontSize: 17, minHeight: 44 },
 });

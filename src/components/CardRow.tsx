@@ -5,10 +5,11 @@ import { Icon, typeIconName } from './Icon';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
-import { archiveCard, deleteCard, type Card } from '../cards';
+import { deleteCard, type Card } from '../cards';
+import { archiveWithUndo, deleteWithUndo } from '../actions';
 import { formatDate, parseLocal } from '../lib/dates';
 import { retryCard } from '../pipeline';
-import { cancelAllFor, syncAutoReminders } from '../reminders';
+import { cancelAllFor } from '../reminders';
 import { typeMeta, useColors } from '../theme';
 import { useToast } from '../toast';
 
@@ -95,7 +96,15 @@ export function confirmDelete(card: Card, onDone?: () => void) {
 
 /** Строка карточки в стиле «Журнал»: обложка, крупное название, тонкая линия снизу.
  * Свайп справа налево открывает сбоку две кнопки: «В архив» (или «Вернуть») и «Удалить». */
-export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { card: Card; onPress: () => void; swipe?: boolean }) {
+export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLongPress, selecting, selected }: {
+  card: Card;
+  onPress: () => void;
+  swipe?: boolean;
+  /** Долгое нажатие включает выбор нескольких карточек. */
+  onLongPress?: () => void;
+  selecting?: boolean;
+  selected?: boolean;
+}) {
   const c = useColors();
   const toast = useToast();
   const x = useSharedValue(0);
@@ -112,8 +121,15 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
         if (x.value < -4) close();
         else onPress();
       }}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? c.surface : c.bg }]}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed || selected ? c.surface : c.bg }]}
     >
+      {selecting ? (
+        <View style={[styles.check, selected ? { backgroundColor: c.text, borderColor: c.text } : { borderColor: c.line }]}>
+          {selected ? <Icon name="check" size={14} stroke={3} color={c.lime} /> : null}
+        </View>
+      ) : null}
       <Thumb card={card} />
       <View style={[styles.body, { borderBottomColor: c.border }]}>
         <View style={{ flex: 1 }}>
@@ -154,7 +170,7 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
       </View>
     </Pressable>
   );
-  if (!swipe) return row;
+  if (!swipe || selecting) return row;
   const archived = !!card.archived_at;
   return (
     <SwipeRow x={x}
@@ -164,15 +180,7 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
             style={[styles.action, { backgroundColor: c.surface }]}
             onPress={() => {
               close();
-              if (archived) {
-                archiveCard(card.id, false);
-                void syncAutoReminders(card.id);
-                toast({ text: 'Вернул из архива' });
-              } else {
-                archiveCard(card.id);
-                void cancelAllFor(card.id);
-                toast({ text: `«${card.title}» в архиве`, action: { label: 'Вернуть', run: () => archiveCard(card.id, false) } });
-              }
+              archiveWithUndo([card.id], toast, !archived, card.title);
             }}
           >
             <Icon name={archived ? 'undo' : 'archive'} size={20} />
@@ -182,7 +190,7 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { 
             style={[styles.action, { backgroundColor: c.text }]}
             onPress={() => {
               close();
-              confirmDelete(card);
+              deleteWithUndo([card.id], toast, card.title);
             }}
           >
             <Icon name="trash" size={20} color={c.bg} />
@@ -238,6 +246,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingRight: 20, borderBottomWidth: 1, gap: 10 },
   title: { fontSize: 16, fontWeight: '700', letterSpacing: -0.16, lineHeight: 21 },
   sub: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 },
+  check: { width: 24, height: 24, borderRadius: 7, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   retry: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   actions: { flexDirection: 'row', width: ACTIONS_W, height: ROW_HEIGHT },
   behind: { position: 'absolute', right: 0, top: 0, bottom: 0, flexDirection: 'row' },

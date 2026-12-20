@@ -2,7 +2,8 @@ import * as Notifications from 'expo-notifications';
 import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef } from 'react';
-import { AppState, BackHandler, StyleSheet, View } from 'react-native';
+import { folderAsked, setFolderAsked, setupFolder } from './folder';
+import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { db } from './db';
@@ -28,7 +29,7 @@ import { JournalScreen } from './screens/JournalScreen';
 import { LocationPickerScreen } from './screens/LocationPickerScreen';
 import { MapScreen } from './screens/MapScreen';
 import { HelpScreen, SettingsScreen } from './screens/SettingsScreen';
-import { WantScreen } from './screens/WantScreen';
+import { SearchScreen } from './screens/SearchScreen';
 import { useColors } from './theme';
 import { ToastProvider } from './toast';
 
@@ -107,14 +108,14 @@ function Shell() {
           hidden={i < nav.stack.length - 3}
         >
           <ErrorBoundary>
-            {o.name === 'card' && <CardScreen id={o.id} />}
+            {o.name === 'card' && <CardScreen id={o.id} draft={o.draft} />}
             {o.name === 'capture' && <CaptureScreen share={o.share} voice={o.voice} />}
-            {o.name === 'space' && o.space === 'want' && <WantScreen />}
             {o.name === 'space' && o.space === 'calendar' && <CalendarScreen />}
             {o.name === 'space' && o.space === 'map' && <MapScreen />}
             {o.name === 'space' && o.space === 'archive' && <ArchiveScreen />}
             {o.name === 'pickLocation' && <LocationPickerScreen cardId={o.cardId} />}
             {o.name === 'settings' && <SettingsScreen />}
+            {o.name === 'search' && <SearchScreen filter={o.filter} />}
             {o.name === 'help' && <HelpScreen />}
             {o.name === 'journal' && <JournalScreen />}
             {o.name === 'photo' && <PhotoScreen cardId={o.cardId} />}
@@ -124,6 +125,19 @@ function Shell() {
         </OverlayFrame>
       ))}
     </View>
+  );
+}
+
+/** Первый запуск: один раз просим доступ к «Документам», чтобы файлы Kept лежали на виду и пережили переустановку. */
+function askFolderOnce() {
+  if (folderAsked()) return;
+  Alert.alert(
+    'Где хранить файлы',
+    'Kept положит оригиналы и карточки в папку «Документы/Kept»: её видно в файлах телефона, и она останется, даже если удалить приложение. Сейчас откроется выбор папки: просто нажми «Использовать эту папку».',
+    [
+      { text: 'Позже', style: 'cancel', onPress: () => void setFolderAsked() },
+      { text: 'Разрешить', onPress: () => void setupFolder().catch((e) => log('warn', 'Папка Kept не подключена', e)) },
+    ],
   );
 }
 
@@ -146,7 +160,9 @@ export default function App() {
     setTimeout(() => {
       void ensurePermission()
         .catch(() => false)
-        .then(() => currentCoords());
+        .then(() => currentCoords())
+        .catch(() => null)
+        .then(() => askFolderOnce());
     }, 1200);
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') void processQueue();

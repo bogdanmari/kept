@@ -3,15 +3,15 @@ import { ASK, cardLine } from './ai/ask';
 import type { AiPart } from './ai/provider';
 import { addCorrections, allCards, archiveCard, deleteCard, getCard, searchCards, type Card } from './cards';
 import { addReminder, cancelAllFor, syncAutoReminders } from './reminders';
-import { findField, getField, parseValue, setFieldDisplay } from './fields';
+import { ensureField, findField, getField, parseValue, setFieldDisplay } from './fields';
 import { formatDateTime, parseLocal } from './lib/dates';
 import { log } from './db/log';
 import { todayContext } from './lib/dates';
 import { provider } from './pipeline';
-import { allTypes, createType, typeExists } from './types';
+import { addTypeField, allTypes, createType, getType, typeExists } from './types';
 
 export type Action = {
-  kind: 'archive' | 'unarchive' | 'delete' | 'edit' | 'create_type' | 'remind' | 'set_display';
+  kind: 'archive' | 'unarchive' | 'delete' | 'edit' | 'create_type' | 'remind' | 'set_display' | 'add_field';
   cardIds: string[];
   changes: { field: string; value: string }[];
   typeLabel?: string;
@@ -19,10 +19,15 @@ export type Action = {
   remindAt?: string;
   fieldId?: string;
   display?: string;
+  /** add_field: название, тип данных, в какую категорию и (необязательно) значение для card_ids */
+  fieldLabel?: string;
+  dtype?: string;
+  typeId?: string;
+  value?: string;
   summary: string;
 };
 
-const KINDS = ['archive', 'unarchive', 'delete', 'edit', 'create_type', 'remind', 'set_display'];
+const KINDS = ['archive', 'unarchive', 'delete', 'edit', 'create_type', 'remind', 'set_display', 'add_field'];
 
 export type QA = { question: string; answer: string; cardIds: string[]; action?: Action | null };
 
@@ -44,7 +49,12 @@ function parseAction(a: unknown): Action | null {
   const remindAt = typeof o.remind_at === 'string' ? o.remind_at : undefined;
   const fieldId = typeof o.field_id === 'string' ? (getField(o.field_id) ?? findField(o.field_id))?.id : undefined;
   const display = typeof o.display === 'string' ? o.display : undefined;
-  if (kind === 'set_display') {
+  const fieldLabel = typeof o.field_label === 'string' ? o.field_label.trim() : '';
+  const typeId = typeof o.type_id === 'string' && typeExists(o.type_id) ? o.type_id : undefined;
+  if (kind === 'add_field') {
+    if (!fieldLabel && !fieldId) return null;
+    if (!typeId && !cardIds.length) return null;
+  } else if (kind === 'set_display') {
     if (!fieldId || !display) return null;
   } else if (kind === 'create_type' ? !typeLabel : !cardIds.length) return null;
   if (kind === 'edit' && !changes.length) return null;
@@ -56,6 +66,10 @@ function parseAction(a: unknown): Action | null {
     display,
     cardIds,
     changes,
+    fieldLabel: fieldLabel || undefined,
+    dtype: typeof o.dtype === 'string' ? o.dtype : undefined,
+    typeId,
+    value: typeof o.value === 'string' && o.value.trim() ? o.value.trim() : undefined,
     typeLabel: typeLabel || undefined,
     typePlural: typeof o.type_plural === 'string' ? o.type_plural.trim() || undefined : undefined,
     summary: typeof o.summary === 'string' && o.summary.trim() ? o.summary.trim() : 'Выполнить команду',
@@ -80,6 +94,17 @@ export async function runAction(a: Action): Promise<string> {
     const f = getField(a.fieldId ?? '');
     if (!f || !setFieldDisplay(f.id, a.display ?? '')) return 'Такого вида показа нет';
     return `«${f.label}» теперь показывается иначе`;
+  }
+  if (a.kind === 'add_field') {
+    const types = new Set<string>(a.typeId ? [a.typeId] : a.cardIds.map((id) => getCard(id)?.type).filter((t): t is string => !!t));
+    const existing = a.fieldId ? getField(a.fieldId) : null;
+    const label = existing?.label ?? a.fieldLabel ?? '';
+    const key = existing?.id ?? ensureField({ label, dtype: a.dtype });
+    for (const t of types) addTypeField(t, getField(key)?.label ?? label, getField(key)?.dtype);
+    const def = getField(key);
+    if (def && a.value) for (const id of a.cardIds) if (getCard(id)) addCorrections(id, [[`props.${def.id}`, parseValue(def.dtype, a.value)]]);
+    const names = [...types].map((t) => `«${getType(t).plural}»`).join(', ');
+    return `Поле «${def?.label ?? label}» добавлено${names ? ` в ${names}` : ''}`;
   }
   if (a.kind === 'remind') {
     const at = parseLocal(a.remindAt ?? '');

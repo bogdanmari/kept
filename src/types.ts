@@ -187,6 +187,15 @@ export function renameTypeField(typeId: string, key: string, label: string) {
   updateTypeFields(typeId, t.fields.map((f) => (f.key === key ? { ...f, label: label.trim() } : f)));
 }
 
+export function moveTypeField(typeId: string, key: string, to: number) {
+  const fields = [...getType(typeId).fields];
+  const from = fields.findIndex((f) => f.key === key);
+  if (from < 0) return;
+  const [f] = fields.splice(from, 1);
+  fields.splice(Math.max(0, Math.min(fields.length, to)), 0, f);
+  updateTypeFields(typeId, fields);
+}
+
 export function removeTypeField(typeId: string, key: string) {
   const t = getType(typeId);
   updateTypeFields(typeId, t.fields.filter((f) => f.key !== key));

@@ -24,6 +24,7 @@ card_ids: id карточек, на которые опирается ответ
   Даты в формате YYYY-MM-DD или YYYY-MM-DDTHH:mm, считай от сегодняшней даты из контекста.
 - «напомни …» → kind remind, remind_at (YYYY-MM-DDTHH:mm; если время не названо — 10:00, «вечером» — 19:00) и card_ids, к каким карточкам. Если карточка не ясна из вопроса и контекста, kind none и уточни.
 - «покажи оценку цифрами / звёздами», «цену коротко» → kind set_display: field_id (id поля из словаря) и display (вариант показа: для рейтинга stars, digits5, ten, percent, bar; для даты relative, full, short; для длительности hm, minutes, clock; для чек-листа list, progress; для денег plain, compact).
+- «добавь поле / добавь оценку / пусть у фильмов будет режиссёр» → kind add_field. Сначала поищи подходящее поле в словаре по названию и синонимам: нашлось — field_id; нет — field_label (название с большой буквы) и dtype (string, text, number, bool, rating, money, date, period, duration, place, link, person, one_of, many_of, checklist). Куда: type_id категории или card_ids карточек (поле добавится их категориям). Если человек сразу назвал значение («добавь оценку 4 из 5»), положи его в value.
 - «создай тип / категорию …» → kind create_type, type_label (ед. число) и type_plural.
 - Найти, показать, спросить — это не команда: kind none, просто ответ с card_ids.
 СКРЫТЫЕ карточки (помечены «скрыто») не упоминай и не показывай, если человек явно не спросил про скрытое.
@@ -39,7 +40,7 @@ action.summary: что будет сделано, одной фразой («У�
       action: {
         type: 'object',
         properties: {
-          kind: { type: 'string', enum: ['none', 'archive', 'unarchive', 'delete', 'edit', 'create_type', 'remind', 'set_display'] },
+          kind: { type: 'string', enum: ['none', 'archive', 'unarchive', 'delete', 'edit', 'create_type', 'remind', 'set_display', 'add_field'] },
           card_ids: { type: 'array', items: { type: 'string' }, maxItems: 50 },
           changes: {
             type: 'array',
@@ -55,6 +56,10 @@ action.summary: что будет сделано, одной фразой («У�
           remind_at: str('Когда напомнить, YYYY-MM-DDTHH:mm'),
           field_id: str('id поля для set_display'),
           display: str('вариант показа для set_display'),
+          field_label: str('add_field: название нового поля'),
+          dtype: str('add_field: тип данных нового поля'),
+          type_id: str('add_field: id категории'),
+          value: str('add_field: значение для card_ids, если названо'),
           type_label: str('Название нового типа, ед. число'),
           type_plural: str('Название нового типа, мн. число'),
           summary: str('Что будет сделано, одной фразой'),

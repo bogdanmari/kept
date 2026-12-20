@@ -13,7 +13,8 @@ import { useColors } from '../../theme';
 import { allTypes } from '../../types';
 import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
-import { SPACES, SYSTEM_SPACES, spaceCounts, type Ex } from './shared';
+import { SearchView } from '../SearchScreen';
+import { HOME_SPACES, SPACES, spaceCounts, type Ex } from './shared';
 
 const RECENT = 8;
 const TOP_TYPES = 5;
@@ -112,10 +113,13 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
         </View>
       </View>
 
-      {types.length ? (
+      {types.length || spaceCount.favorite ? (
         <View onLayout={(e) => (secY.current.cats = e.nativeEvent.layout.y)}>
           <Label title="Категории" />
           <ScrollView {...ribbonProps}>
+            {spaceCount.favorite ? (
+              <RibbonChip icon="star" label="Избранное" count={spaceCount.favorite} onPress={() => expand({ kind: 'space', id: 'favorite' }, 'cats')} />
+            ) : null}
             {types.slice(0, TOP_TYPES).map((t) => (
               <RibbonChip key={t.id} icon={typeIconName(t)} label={t.plural} count={counts.get(t.id)} onPress={() => expand({ kind: 'type', id: t.id }, 'cats')} />
             ))}
@@ -126,12 +130,12 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
 
       <View onLayout={(e) => (secY.current.spaces = e.nativeEvent.layout.y)}>
         <Label title="Пространства" />
-        <ScrollView {...ribbonProps}>
-          {SPACES.filter((s) => !SYSTEM_SPACES.includes(s.id)).map((s) => (
+        <View style={styles.spaces}>
+          {SPACES.filter((s) => HOME_SPACES.includes(s.id)).map((s) => (
             <Pressable
               key={s.id}
               onPress={() => expand({ kind: 'space', id: s.id }, 'spaces')}
-              style={({ pressed }) => [styles.sq, { backgroundColor: c.surface }, pressed && { opacity: 0.6 }]}
+              style={({ pressed }) => [styles.sq, { flex: 1, backgroundColor: c.surface }, pressed && { opacity: 0.6 }]}
             >
               <Icon name={s.icon} size={20} color={c.text} />
               <View>
@@ -140,14 +144,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
               </View>
             </Pressable>
           ))}
-          <Pressable
-            onPress={() => expand({ kind: 'spaces' }, 'spaces')}
-            style={({ pressed }) => [styles.sq, styles.sqMore, { borderColor: c.border }, pressed && { opacity: 0.6 }]}
-          >
-            <Icon name="grid" size={20} color={c.text} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: c.text }}>Все</Text>
-          </Pressable>
-        </ScrollView>
+        </View>
       </View>
 
       <View style={{ flex: 1 }} onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>
@@ -181,95 +178,6 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
   );
 }
 
-/** Поиск по всем карточкам: поле сразу в фокусе, под ним фильтры. */
-function SearchView({ onClose }: { onClose: () => void }) {
-  const c = useColors();
-  const nav = useNav();
-  const insets = useSafeAreaInsets();
-  const [q, setQ] = useState('');
-  const [period, setPeriod] = useState<'all' | 'future' | 'past'>('all');
-  const [type, setType] = useState<string | null>(null);
-  const fade = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-  }, [fade]);
-
-  const counts = useLive(() => typeCounts()) ?? new Map<string, number>();
-  const types = useMemo(
-    () => allTypes().filter((t) => (counts.get(t.id) ?? 0) > 0).sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0)),
-    [counts],
-  );
-  const active = q.trim().length > 0 || period !== 'all' || !!type;
-  const results = useLive(() => (active ? searchCards(q, { archived: false, types: type ? [type] : [], period }) : []), [q, period, type, active]) ?? [];
-
-  return (
-    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, paddingTop: insets.top, opacity: fade }]}>
-      <View style={[styles.searchPill, styles.searchLive, { backgroundColor: c.surface }]}>
-        <Icon name="search" size={19} color={c.textDim} />
-        <TextInput
-          value={q}
-          onChangeText={setQ}
-          autoFocus
-          placeholder="Что ищем?"
-          placeholderTextColor={c.textDim}
-          style={{ flex: 1, fontSize: 16, color: c.text, paddingVertical: 8 }}
-          returnKeyType="search"
-          autoCorrect={false}
-        />
-        {q ? <IconButton icon="close" size={16} onPress={() => setQ('')} /> : null}
-      </View>
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.filters}>
-          <Chip label="Впереди" active={period === 'future'} onPress={() => setPeriod(period === 'future' ? 'all' : 'future')} />
-          <Chip label="Прошло" active={period === 'past'} onPress={() => setPeriod(period === 'past' ? 'all' : 'past')} />
-          {types.map((t) => (
-            <Chip key={t.id} icon={typeIconName(t)} label={t.plural} active={type === t.id} onPress={() => setType(type === t.id ? null : t.id)} />
-          ))}
-        </ScrollView>
-      </View>
-      {active ? <SectionTitle>Найдено · {results.length}</SectionTitle> : null}
-      <FlatList
-        data={results}
-        keyExtractor={(x) => x.id}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        initialNumToRender={12}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
-        getItemLayout={(_, i) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * i, index: i })}
-        windowSize={11}
-        maxToRenderPerBatch={16}
-        ListFooterComponent={
-          q.trim() ? (
-            <Pressable
-              onPress={() => {
-                void sendChat({ text: q.trim(), forceAsk: true });
-                nav.push({ name: 'chat' });
-              }}
-              style={({ pressed }) => [styles.askRow, { backgroundColor: c.surface, opacity: pressed ? 0.7 : 1 }]}
-            >
-              <Icon name="chat" size={18} color={c.text} />
-              <Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: '600' }} numberOfLines={2}>
-                Спросить Kept: «{q.trim()}»
-              </Text>
-              <Icon name="arrow" size={16} stroke={2.4} color={c.text} />
-            </Pressable>
-          ) : undefined
-        }
-        renderItem={({ item }) => <CardRow card={item} onPress={() => nav.push({ name: 'card', id: item.id })} />}
-        ListEmptyComponent={
-          active ? (
-            <Empty icon="search" title="Ничего не нашлось" text="Ищу по началу слов в названии, тексте оригинала и полях." />
-          ) : (
-            <Text style={{ color: c.textDim, fontSize: 15, paddingHorizontal: 22, paddingTop: 18, lineHeight: 21 }}>
-              Начни печатать: название, место, человека или слово из заметки. А чтобы спросить своими словами, нажми «Спросить Kept» под результатами.
-            </Text>
-          )
-        }
-      />
-    </Animated.View>
-  );
-}
-
 const styles = StyleSheet.create({
   searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 6 },
   searchLive: { marginHorizontal: 16, marginTop: 8 },
@@ -278,8 +186,8 @@ const styles = StyleSheet.create({
   label: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
   ribbon: { gap: 8, paddingHorizontal: 20 },
   chip: { height: 36, borderRadius: 18, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 11, paddingRight: 13 },
-  sq: { width: 108, height: 108, borderRadius: 22, padding: 12, justifyContent: 'space-between' },
-  sqMore: { width: 84, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  sq: { height: 108, borderRadius: 22, padding: 12, justifyContent: 'space-between' },
+  spaces: { flexDirection: 'row', gap: 10, paddingHorizontal: 20 },
   sqNum: { fontSize: 30, fontWeight: '800', letterSpacing: -1.5, lineHeight: 32 },
   filters: { gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   askRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 18 },

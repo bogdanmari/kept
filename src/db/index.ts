@@ -153,6 +153,9 @@ const MIGRATIONS: string[] = [
   ALTER TABLE cards ADD COLUMN types TEXT;
   UPDATE cards SET types = json_array(type) WHERE type IS NOT NULL;
   `,
+  `
+  ALTER TABLE chat ADD COLUMN reply_to TEXT;
+  `,
 ];
 
 export function db(): SQLite.SQLiteDatabase {
