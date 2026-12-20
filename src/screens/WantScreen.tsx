@@ -12,7 +12,7 @@ import { allTypes } from '../types';
 import { VIEWS } from '../views/configs';
 import { applyView, groupBy } from '../views/engine';
 
-export function WantScreen() {
+export function WantScreen({ embedded }: { embedded?: boolean } = {}) {
   const c = useColors();
   const nav = useNav();
   const cards = useLive(() => allCards(false)) ?? [];
@@ -40,7 +40,7 @@ export function WantScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Хочу" left={<IconButton label="←" onPress={nav.pop} />} />
+      <Header title="Хочу" left={embedded ? undefined : <IconButton label="←" onPress={nav.pop} />} />
       {cards.length > 0 ? (
         <View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 22, paddingBottom: 6 }}>
@@ -60,21 +60,21 @@ export function WantScreen() {
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={{ paddingBottom: 120 }}
+        contentContainerStyle={{ paddingBottom: embedded ? 190 : 120 }}
         renderSectionHeader={({ section }) => <SectionTitle>{section.title}</SectionTitle>}
         stickySectionHeadersEnabled={false}
         renderItem={({ item }) => (
-          <CardRow card={item} onPress={() => nav.push({ name: 'card', id: item.id })} />
+          <CardRow card={item} swipe={!embedded} onPress={() => nav.push({ name: 'card', id: item.id })} />
         )}
         ListEmptyComponent={
           <Empty
             icon="spark"
             title="Пока пусто"
-            text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept.\nИли нажми «+» вверху.'}
+            text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept.\nИли нажми «+» внизу.'}
           />
         }
         ListFooterComponent={
-          cards.length > 0 ? (
+          cards.length > 0 && !embedded ? (
             <Text style={{ textAlign: 'center', color: c.textDim, marginTop: 16, fontSize: 12 }}>Смахни карточку влево: «В архив» или «Удалить»</Text>
           ) : undefined
         }

@@ -11,7 +11,7 @@ import { typeMeta, useColors } from '../theme';
 import { VIEWS } from '../views/configs';
 import { applyView } from '../views/engine';
 
-export function CalendarScreen() {
+export function CalendarScreen({ embedded }: { embedded?: boolean } = {}) {
   const c = useColors();
   const nav = useNav();
   const cards = useLive(() => allCards(false)) ?? [];
@@ -51,7 +51,7 @@ export function CalendarScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title="Календарь" left={<IconButton label="←" onPress={nav.pop} />} />
+      <Header title="Календарь" left={embedded ? undefined : <IconButton label="←" onPress={nav.pop} />} />
       <View style={[styles.monthBar]}>
         <IconButton icon="back" onPress={() => shift(-1)} size={22} />
         <Pressable
@@ -95,9 +95,9 @@ export function CalendarScreen() {
       <FlatList
         data={dayCards}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={{ paddingBottom: 120 }}
+        contentContainerStyle={{ paddingBottom: embedded ? 190 : 120 }}
         ListHeaderComponent={<SectionTitle>{formatDate(selected)}</SectionTitle>}
-        renderItem={({ item }) => <CardRow card={item} onPress={() => nav.push({ name: 'card', id: item.id })} />}
+        renderItem={({ item }) => <CardRow card={item} swipe={!embedded} onPress={() => nav.push({ name: 'card', id: item.id })} />}
         ListEmptyComponent={
           upcoming.length ? (
             <View>

@@ -160,6 +160,18 @@ export function SectionTitle({ children, action, onAction, flush }: { children: 
   );
 }
 
+/** Логотип «Kept.»: лаймовая точка стоит на строке, как точка в конце слова. */
+export function Logo({ size = 52, color, dim }: { size?: number; color?: string; dim?: boolean }) {
+  const c = useColors();
+  const d = Math.max(5, Math.round(size * 0.23));
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
+      <Text style={{ fontSize: size, lineHeight: size * 1.02, fontWeight: '900', letterSpacing: -size * 0.065, color: color ?? (dim ? c.textDim : c.text), includeFontPadding: false }}>Kept</Text>
+      <View style={{ width: d, height: d, borderRadius: d / 2, backgroundColor: c.lime, marginLeft: size * 0.06, marginBottom: size * 0.18 }} />
+    </View>
+  );
+}
+
 export function Divider({ inset = 22 }: { inset?: number }) {
   const c = useColors();
   return <View style={{ height: StyleSheet.hairlineWidth * 2, backgroundColor: c.border, marginHorizontal: inset }} />;

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, PanResponder, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { Text, TextInput } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { askMemory, type QA } from '../ask';
+import { askMemory, runAction, type QA } from '../ask';
 import { getCard, type Card } from '../cards';
 import { CardRow } from '../components/CardRow';
 import { Icon } from '../components/Icon';
@@ -25,6 +25,7 @@ export function AskScreen() {
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<Record<number, string>>({});
   const scroll = useRef<ScrollViewInstance>(null);
   const drag = useRef(new Animated.Value(0)).current;
 
@@ -112,8 +113,10 @@ export function AskScreen() {
         <ScrollView ref={scroll} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 22, gap: 12 }} keyboardShouldPersistTaps="handled">
           {!turns.length && !busy ? (
             <View style={{ paddingVertical: 8 }}>
-              <Text style={{ color: c.text, fontSize: 30, fontWeight: '900', letterSpacing: -1.2, lineHeight: 34 }}>Спроси про своё</Text>
-              <Text style={{ color: c.textDim, fontSize: 15, marginTop: 6 }}>«Какой фильм посмотреть?», «куда мы с Аней хотели сходить?»</Text>
+              <Text style={{ color: c.text, fontSize: 30, fontWeight: '900', letterSpacing: -1.2, lineHeight: 34 }}>Скажи или спроси</Text>
+              <Text style={{ color: c.textDim, fontSize: 15, marginTop: 6, lineHeight: 21 }}>
+                «Куда мы с Аней хотели сходить?», «перенеси концерт на пятницу», «удали заметку про шарф», «создай тип Вино». Перед изменениями спрошу «да».
+              </Text>
             </View>
           ) : null}
           {turns.map((t, i) => (
@@ -122,7 +125,35 @@ export function AskScreen() {
                 <Text style={{ color: c.bg, fontSize: 15, fontWeight: '600' }}>{t.question}</Text>
               </View>
               <Text style={{ color: c.text, fontSize: 19, lineHeight: 26, fontWeight: '600', letterSpacing: -0.2 }}>{t.answer}</Text>
-              {t.cardIds.map((id) => {
+              {t.action ? (
+                <View style={[styles.confirm, { borderColor: t.action.kind === 'delete' ? c.danger : c.line }]}>
+                  <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }}>{t.action.summary}</Text>
+                  {done[i] ? (
+                    <Text style={{ color: c.textDim, fontSize: 14, fontWeight: '600' }}>{done[i]}</Text>
+                  ) : (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <Pressable
+                        onPress={async () => {
+                          try {
+                            const msg = await runAction(t.action!);
+                            setDone((d) => ({ ...d, [i]: msg }));
+                          } catch (e) {
+                            log('error', 'Команда не выполнилась', e);
+                            setDone((d) => ({ ...d, [i]: `Не получилось: ${errorMessage(e)}` }));
+                          }
+                        }}
+                        style={({ pressed }) => [styles.yes, { backgroundColor: t.action!.kind === 'delete' ? c.danger : c.text, opacity: pressed ? 0.8 : 1 }]}
+                      >
+                        <Text style={{ color: c.bg, fontWeight: '700', fontSize: 15 }}>{t.action.kind === 'delete' ? 'Да, удалить' : 'Да, сделать'}</Text>
+                      </Pressable>
+                      <Pressable onPress={() => setDone((d) => ({ ...d, [i]: 'Отменено' }))} style={({ pressed }) => [styles.no, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}>
+                        <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>Отмена</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              ) : null}
+              {(t.action && t.action.cardIds.length ? t.action.cardIds : t.cardIds).map((id) => {
                 const card = getCard(id);
                 return card ? (
                   <View key={id} style={{ marginHorizontal: -22 }}>
@@ -139,7 +170,7 @@ export function AskScreen() {
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder="или напиши вопрос"
+            placeholder="или напиши"
             placeholderTextColor={c.textDim}
             style={[styles.input, { color: c.text, borderColor: c.line }]}
             returnKeyType="send"
@@ -173,6 +204,9 @@ export function AskScreen() {
 const styles = StyleSheet.create({
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, elevation: 16 },
   handle: { width: 40, height: 5, borderRadius: 3 },
+  confirm: { borderWidth: 1.5, borderRadius: 20, padding: 14, gap: 12 },
+  yes: { flex: 1, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  no: { flex: 1, height: 46, borderRadius: 23, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   q: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 18, maxWidth: '85%' },
   bottom: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 22, paddingTop: 12 },
   input: { flex: 1, borderBottomWidth: 2, paddingHorizontal: 0, paddingVertical: 10, fontSize: 17 },

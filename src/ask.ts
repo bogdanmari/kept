@@ -1,13 +1,87 @@
 import { File } from 'expo-file-system';
 import { ASK, cardLine } from './ai/ask';
 import type { AiPart } from './ai/provider';
-import { allCards, getCard, searchCards, type Card } from './cards';
+import { addCorrections, allCards, archiveCard, deleteCard, getCard, searchCards, type Card } from './cards';
+import { cancelAllFor, syncAutoReminders } from './reminders';
 import { log } from './db/log';
 import { todayContext } from './lib/dates';
 import { provider } from './pipeline';
-import { allTypes } from './types';
+import { allTypes, createType, typeExists } from './types';
 
-export type QA = { question: string; answer: string; cardIds: string[] };
+export type Action = {
+  kind: 'archive' | 'unarchive' | 'delete' | 'edit' | 'create_type';
+  cardIds: string[];
+  changes: { field: string; value: string }[];
+  typeLabel?: string;
+  typePlural?: string;
+  summary: string;
+};
+
+export type QA = { question: string; answer: string; cardIds: string[]; action?: Action | null };
+
+const EDITABLE = new Set(['title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'tags', 'type']);
+
+function parseAction(a: unknown): Action | null {
+  if (!a || typeof a !== 'object') return null;
+  const o = a as Record<string, unknown>;
+  const kind = o.kind;
+  if (kind !== 'archive' && kind !== 'unarchive' && kind !== 'delete' && kind !== 'edit' && kind !== 'create_type') return null;
+  const cardIds = (Array.isArray(o.card_ids) ? o.card_ids : []).filter((id): id is string => typeof id === 'string' && !!getCard(id));
+  const changes = (Array.isArray(o.changes) ? o.changes : [])
+    .map((x) => x as { field?: unknown; value?: unknown })
+    .filter((x) => typeof x.field === 'string' && EDITABLE.has(x.field))
+    .map((x) => ({ field: String(x.field), value: x.value == null ? '' : String(x.value) }))
+    .filter((x) => x.field !== 'type' || typeExists(x.value));
+  const typeLabel = typeof o.type_label === 'string' ? o.type_label.trim() : '';
+  if (kind === 'create_type' ? !typeLabel : !cardIds.length) return null;
+  if (kind === 'edit' && !changes.length) return null;
+  return {
+    kind,
+    cardIds,
+    changes,
+    typeLabel: typeLabel || undefined,
+    typePlural: typeof o.type_plural === 'string' ? o.type_plural.trim() || undefined : undefined,
+    summary: typeof o.summary === 'string' && o.summary.trim() ? o.summary.trim() : 'Выполнить команду',
+  };
+}
+
+/** Выполняет команду после «да». Возвращает короткий итог. */
+export async function runAction(a: Action): Promise<string> {
+  log('info', `Голосовая команда: ${a.kind}`, a);
+  if (a.kind === 'create_type') {
+    const cap = (x?: string) => (x ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+    createType({ label: cap(a.typeLabel)!, plural: cap(a.typePlural) });
+    return `Тип «${cap(a.typePlural ?? a.typeLabel)}» создан`;
+  }
+  for (const id of a.cardIds) {
+    if (!getCard(id)) continue;
+    if (a.kind === 'delete') {
+      await cancelAllFor(id);
+      deleteCard(id);
+    } else if (a.kind === 'archive') {
+      archiveCard(id, true);
+      await cancelAllFor(id);
+    } else if (a.kind === 'unarchive') {
+      archiveCard(id, false);
+      await syncAutoReminders(id);
+    } else {
+      addCorrections(
+        id,
+        a.changes.map(({ field, value }): [string, unknown] => [
+          field,
+          field === 'tags' ? value.split(',').map((t) => t.trim()).filter(Boolean) : value.trim() ? value.trim() : null,
+        ]),
+      );
+      if (a.changes.some((ch) => ch.field === 'date_start')) await syncAutoReminders(id);
+    }
+  }
+  const n = a.cardIds.length;
+  const what = n === 1 ? 'карточка' : n < 5 ? 'карточки' : 'карточек';
+  if (a.kind === 'delete') return `Удалено: ${n} ${what}`;
+  if (a.kind === 'archive') return `В архиве: ${n} ${what}`;
+  if (a.kind === 'unarchive') return `Вернул из архива: ${n} ${what}`;
+  return `Изменено: ${n} ${what}`;
+}
 
 const MAX_CARDS = 300;
 
@@ -29,9 +103,10 @@ export async function askMemory(input: { audioUri?: string | null; text?: string
   if (input.audioUri) parts.push({ kind: 'media', mime: 'audio/mp4', base64: await new File(input.audioUri).base64(), label: 'question' });
   const p = await provider();
   const r = await p.classify({ parts, context: todayContext(), types: allTypes() }, ASK);
-  const j = r.json as { question?: string; answer?: string; card_ids?: string[] };
+  const j = r.json as { question?: string; answer?: string; card_ids?: string[]; action?: unknown };
+  const action = parseAction(j.action);
   const ids = (Array.isArray(j.card_ids) ? j.card_ids : []).filter((id) => typeof id === 'string');
   const found = ids.map((id) => getCard(id)).filter((c): c is Card => !!c);
-  log('ai', `Вопрос: ${j.question ?? input.text ?? ''}`, { answer: j.answer, ids, model: r.model });
-  return { question: j.question || input.text || '…', answer: j.answer || 'Не получилось ответить.', cardIds: found.map((c) => c.id), cards: found };
+  log('ai', `Вопрос: ${j.question ?? input.text ?? ''}`, { answer: j.answer, ids, action, model: r.model });
+  return { question: j.question || input.text || '…', answer: j.answer || 'Не получилось ответить.', cardIds: found.map((c) => c.id), cards: found, action };
 }

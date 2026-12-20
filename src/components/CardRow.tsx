@@ -94,7 +94,7 @@ export function confirmDelete(card: Card, onDone?: () => void) {
 
 /** Строка карточки в стиле «Журнал»: обложка, крупное название, тонкая линия снизу.
  * Свайп справа налево открывает сбоку две кнопки: «В архив» (или «Вернуть») и «Удалить». */
-export const CardRow = memo(function CardRow({ card, onPress, swipe = true, hot = false }: { card: Card; onPress: () => void; swipe?: boolean; hot?: boolean }) {
+export const CardRow = memo(function CardRow({ card, onPress, swipe = true }: { card: Card; onPress: () => void; swipe?: boolean }) {
   const c = useColors();
   const toast = useToast();
   const ref = useRef<SwipeableMethods>(null);
@@ -107,7 +107,6 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, hot 
       <View style={[styles.body, { borderBottomColor: c.border }]}>
         <View style={{ flex: 1 }}>
           <View style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
-            {hot ? <View style={[styles.hot, { backgroundColor: c.lime }]} /> : null}
             <Text style={[styles.title, { color: c.text }]} numberOfLines={1}>
               {card.title || 'Без названия'}
             </Text>
@@ -196,7 +195,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingLeft: 22, height: ROW_HEIGHT },
   body: { flex: 1, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', paddingRight: 22, borderBottomWidth: 1, gap: 10 },
   title: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2, lineHeight: 22 },
-  hot: { position: 'absolute', left: -2, right: -2, bottom: 2, height: 9, borderRadius: 2 },
   sub: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
   retry: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   actions: { flexDirection: 'row' },

@@ -1,248 +1,166 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BackHandler, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Text, TextInput } from '../components/Text';
+import { useEffect, useRef, useState } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { allCards, searchCards, typeCounts, type Card } from '../cards';
-import { CardRow } from '../components/CardRow';
-import { Icon, typeIconName } from '../components/Icon';
-import { Button, Chip, Empty, IconButton, RoundButton, SectionTitle } from '../components/ui';
-import { useLive } from '../hooks';
-import { parseLocal } from '../lib/dates';
-import { useNav, type Space } from '../nav';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Icon } from '../components/Icon';
+import { Text } from '../components/Text';
+import { useNav } from '../nav';
 import { useColors } from '../theme';
-import { allTypes } from '../types';
-import { VIEWS } from '../views/configs';
-import { applyView } from '../views/engine';
+import { CalendarScreen } from './CalendarScreen';
+import { Expanded } from './home/Expanded';
+import { HomeMain } from './home/HomeMain';
+import type { Ex } from './home/shared';
+import { WantScreen } from './WantScreen';
 
-const SPACES: { id: Space; title: string }[] = [
-  { id: 'want', title: 'Хочу' },
-  { id: 'calendar', title: 'Календарь' },
-  { id: 'map', title: 'Карта' },
-  { id: 'archive', title: 'Архив' },
-];
-const RECENT = 10;
+/** Закреплённые пространства: каждое свой экран справа от главной. */
+const PINNED = ['want', 'calendar'] as const;
 
-function todayLine(): string {
-  const s = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/** Главный экран «Журнал»: большой логотип, поиск одной линией, пространства крупными цифрами, недавнее списком. */
+/** Главный экран: главная + закреплённые пространства свайпом вбок, внизу плашка голоса. */
 export function HomeScreen() {
   const c = useColors();
   const nav = useNav();
-  const insets = useSafeAreaInsets();
-  const [q, setQ] = useState('');
-  const [type, setType] = useState<string | null>(null);
-  const [period, setPeriod] = useState<'all' | 'future' | 'past'>('all');
-  const [focused, setFocused] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const { width } = useWindowDimensions();
+  const pager = useRef<ScrollViewInstance>(null);
+  const [page, setPage] = useState(0);
+  const [search, setSearch] = useState(false);
+  const [ex, setEx] = useState<{ stack: Ex[]; fromY: number; closing: boolean } | null>(null);
 
-  const cards = useLive(() => allCards(true)) ?? [];
+  const back = () => {
+    if (!ex) return;
+    if (ex.stack.length > 1) setEx({ ...ex, stack: ex.stack.slice(0, -1) });
+    else setEx({ ...ex, closing: true });
+  };
 
-  // «Назад» на главной сначала сбрасывает выбранный тип, поиск и «все карточки»
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (nav.stack.some((o) => !o.leaving)) return false;
-      if (type || q || period !== 'all' || showAll) {
-        setType(null);
-        setQ('');
-        setPeriod('all');
-        setShowAll(false);
+      if (ex) {
+        back();
+        return true;
+      }
+      if (search) {
+        setSearch(false);
+        return true;
+      }
+      if (page > 0) {
+        pager.current?.scrollTo({ x: 0, animated: true });
+        setPage(0);
         return true;
       }
       return false;
     });
     return () => sub.remove();
-  }, [type, q, period, showAll, nav.stack.length]);
-
-  const counts = useLive(() => typeCounts()) ?? new Map<string, number>();
-  const types = useMemo(() => allTypes().filter((t) => (counts.get(t.id) ?? 0) > 0), [counts]);
-  const searching = q.trim().length > 0 || period !== 'all';
-  const results =
-    useLive(() => (searching || type ? searchCards(q, { archived: false, types: type ? [type] : [], period }) : []), [q, type, period, searching]) ?? [];
-
-  const active = useMemo(() => cards.filter((x) => !x.archived_at), [cards]);
-  const spaceCount = useMemo<Record<Space, number>>(
-    () => ({
-      want: active.length,
-      calendar: applyView(cards, VIEWS.calendar).length,
-      map: applyView(cards, VIEWS.map).length,
-      archive: cards.length - active.length,
-    }),
-    [cards, active],
-  );
-  const recent = active.slice(0, RECENT);
-  // Лаймом отмечаем ближайшее событие среди недавних
-  const hotId = useMemo(() => {
-    const now = Date.now() - 3 * 3600_000;
-    let best: { id: string; t: number } | null = null;
-    for (const x of recent) {
-      const t = parseLocal(x.date_start)?.getTime();
-      if (t && t >= now && (!best || t < best.t)) best = { id: x.id, t };
-    }
-    return best?.id ?? null;
-  }, [recent]);
-
-  const listMode = searching || !!type || showAll;
-  const data: Card[] = searching || type ? results : showAll ? active : recent;
-  const openCard = useCallback((id: string) => nav.push({ name: 'card', id }), [nav]);
-
-  const header = (
-    <View>
-      {types.length ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.types}>
-          {types.map((t) => (
-            <Chip
-              key={t.id}
-              icon={typeIconName(t)}
-              label={`${t.plural} ${counts.get(t.id) ?? ''}`}
-              active={type === t.id}
-              onPress={() => {
-                setShowAll(false);
-                setType(type === t.id ? null : t.id);
-              }}
-            />
-          ))}
-        </ScrollView>
-      ) : (
-        <View style={{ height: 14 }} />
-      )}
-      {searching ? (
-        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 22, paddingBottom: 6 }}>
-          <Chip label="Впереди" active={period === 'future'} onPress={() => setPeriod(period === 'future' ? 'all' : 'future')} />
-          <Chip label="Прошло" active={period === 'past'} onPress={() => setPeriod(period === 'past' ? 'all' : 'past')} />
-          {q || period !== 'all' ? (
-            <Chip
-              label="Сбросить"
-              icon="close"
-              onPress={() => {
-                setQ('');
-                setPeriod('all');
-              }}
-            />
-          ) : null}
-        </View>
-      ) : null}
-      {!listMode ? (
-        <>
-          <View style={[styles.spaces, { borderTopColor: c.line, borderBottomColor: c.border }]}>
-            {SPACES.map((s, i) => (
-              <Pressable
-                key={s.id}
-                onPress={() => nav.push({ name: 'space', space: s.id })}
-                style={({ pressed }) => [styles.space, i > 0 && { borderLeftWidth: 1, borderLeftColor: c.border, paddingLeft: 10 }, pressed && { opacity: 0.55 }]}
-              >
-                <Text style={[styles.spaceNum, { color: c.text }]}>{spaceCount[s.id]}</Text>
-                <Text style={[styles.spaceLabel, { color: c.textDim }]} numberOfLines={1}>
-                  {s.title}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          {recent.length ? (
-            <SectionTitle action={`Все ${active.length} →`} onAction={() => setShowAll(true)}>
-              Недавнее
-            </SectionTitle>
-          ) : null}
-        </>
-      ) : (
-        <SectionTitle
-          action={showAll && !searching && !type ? 'Свернуть' : undefined}
-          onAction={() => setShowAll(false)}
-        >
-          {type ? allTypes().find((t) => t.id === type)?.plural : showAll && !searching ? 'Все карточки' : 'Найдено'} · {data.length}
-        </SectionTitle>
-      )}
-    </View>
-  );
-
-  const footer =
-    !listMode && active.length > RECENT ? (
-      <Button title={`Все карточки`} icon="arrow" kind="secondary" style={{ marginHorizontal: 22, marginTop: 18 }} onPress={() => setShowAll(true)} />
-    ) : undefined;
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <View style={{ paddingTop: insets.top + 4 }}>
-        <View style={styles.top}>
-          <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '600' }}>{todayLine()}</Text>
-          <IconButton icon="gear" size={20} color={c.textDim} onPress={() => nav.push({ name: 'settings' })} />
-        </View>
-        {!focused && !q ? (
-          <View style={styles.logoRow}>
-            <Text style={[styles.logo, { color: c.text }]}>Kept</Text>
-            <View style={[styles.logoDot, { backgroundColor: c.lime, borderColor: c.text }]} />
-          </View>
-        ) : null}
-        <View style={styles.searchRow}>
-          <View style={[styles.search, { borderBottomColor: c.line }]}>
-            <Icon name="search" size={19} color={c.textDim} />
-            <TextInput
-              value={q}
-              onChangeText={setQ}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              placeholder="Что ищем?"
-              placeholderTextColor={c.textDim}
-              style={[styles.input, { color: c.text }]}
-              returnKeyType="search"
-              autoCorrect={false}
-            />
-            {q ? <IconButton icon="close" size={18} onPress={() => setQ('')} /> : null}
-          </View>
-          {!focused && !q ? (
-            <>
-              <RoundButton icon="mic" onPress={() => nav.push({ name: 'ask' })} />
-              <RoundButton
-                icon="plus"
-                filled
-                onPress={() => nav.push({ name: 'capture' })}
-                onLongPress={() => nav.push({ name: 'capture', voice: true })}
-              />
-            </>
-          ) : null}
-        </View>
-      </View>
-      <FlatList
-        data={data}
-        keyExtractor={(x) => x.id}
+      <ScrollView
+        ref={pager}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        scrollEnabled={!ex && !search}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        ListHeaderComponent={header}
-        ListFooterComponent={footer}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
-        initialNumToRender={12}
-        maxToRenderPerBatch={10}
-        windowSize={9}
-        renderItem={({ item }) => <CardRow card={item} hot={!listMode && item.id === hotId} onPress={() => openCard(item.id)} />}
-        ListEmptyComponent={
-          listMode ? (
-            <Empty icon="search" title="Ничего не нашлось" text="Ищу по началу слов в названии, тексте оригинала и полях." />
-          ) : (
-            <Empty
-              icon="spark"
-              title="Пока пусто"
-              text={'Поделись ссылкой, фото или голосовым из любого приложения и выбери Kept.\nИли выдели текст и нажми «Kept». Или «+» вверху.'}
-            />
-          )
-        }
-      />
+        onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))}
+      >
+        <View style={{ width }}>
+          <HomeMain searching={search} onSearch={setSearch} onExpand={(e, y) => setEx({ stack: [e], fromY: y, closing: false })} />
+        </View>
+        {PINNED.map((s) => (
+          <View key={s} style={{ width }}>
+            {s === 'want' ? <WantScreen embedded /> : <CalendarScreen embedded />}
+          </View>
+        ))}
+      </ScrollView>
+      {ex ? (
+        <Expanded
+          stack={ex.stack}
+          fromY={ex.fromY}
+          closing={ex.closing}
+          onBack={back}
+          onPush={(e) => setEx({ ...ex, stack: [...ex.stack, e] })}
+          onClosed={() => setEx(null)}
+        />
+      ) : null}
+      {!ex && !search ? <BottomBar pages={1 + PINNED.length} page={page} /> : null}
     </View>
   );
 }
 
+/** Низ экрана: широкая плашка «Скажи или спроси Kept…» с микрофоном, рядом маленький «+», над ними точки экранов. */
+function BottomBar({ pages, page }: { pages: number; page: number }) {
+  const c = useColors();
+  const nav = useNav();
+  const insets = useSafeAreaInsets();
+  const bottom = insets.bottom + 14;
+  return (
+    <>
+      <View pointerEvents="none" style={[styles.fade, { height: bottom + 130 }]}>
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id="f" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={c.bg} stopOpacity={0} />
+              <Stop offset="0.6" stopColor={c.bg} stopOpacity={1} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#f)" />
+        </Svg>
+      </View>
+      {pages > 1 ? (
+        <View pointerEvents="none" style={[styles.dots, { bottom: bottom + 56 + 14 }]}>
+          {Array.from({ length: pages }, (_, i) => (
+            <View key={i} style={[styles.dot, { backgroundColor: c.text, opacity: i === page ? 1 : 0.25 }, i === page && { width: 18 }]} />
+          ))}
+        </View>
+      ) : null}
+      <View style={[styles.bar, { bottom }]}>
+        <Pressable
+          onPress={() => nav.push({ name: 'ask' })}
+          style={({ pressed }) => [
+            styles.say,
+            { backgroundColor: c.pill, borderColor: c.pillBorder, opacity: pressed ? 0.85 : 1 },
+          ]}
+        >
+          <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c.pillText }} numberOfLines={1}>
+            Скажи или спроси Kept…
+          </Text>
+          <View style={[styles.mic, { backgroundColor: c.lime }]}>
+            <Icon name="mic" size={20} color={c.limeText} />
+          </View>
+        </Pressable>
+        <Pressable
+          onPress={() => nav.push({ name: 'capture' })}
+          onLongPress={() => nav.push({ name: 'capture', voice: true })}
+          style={({ pressed }) => [styles.plus, { backgroundColor: c.bg, borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Icon name="plus" size={26} stroke={2.6} color={c.text} />
+        </Pressable>
+      </View>
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
-  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 22, paddingRight: 10 },
-  logoRow: { flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, marginTop: -4 },
-  logo: { fontSize: 76, fontWeight: '900', letterSpacing: -5.6, lineHeight: 76, includeFontPadding: false },
-  logoDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, marginLeft: 6, marginBottom: 14 },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 22, paddingTop: 16 },
-  search: { flex: 1, height: 48, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 2 },
-  input: { flex: 1, fontSize: 17, paddingVertical: 8 },
-  types: { gap: 8, paddingHorizontal: 22, paddingTop: 18, paddingBottom: 4 },
-  spaces: { flexDirection: 'row', marginHorizontal: 22, marginTop: 14, borderTopWidth: 1, borderBottomWidth: 1 },
-  space: { flex: 1, paddingVertical: 12, gap: 2 },
-  spaceNum: { fontSize: 28, fontWeight: '800', letterSpacing: -1.2, lineHeight: 32 },
-  spaceLabel: { fontSize: 12, fontWeight: '600' },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  dots: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  bar: { position: 'absolute', left: 14, right: 14, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  say: {
+    flex: 1,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 18,
+    paddingRight: 7,
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  mic: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  plus: { width: 56, height: 56, borderRadius: 28, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

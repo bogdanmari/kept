@@ -25,6 +25,10 @@ const light = {
   danger: '#D93025',
   warn: '#8A6D00',
   dot: '#0A0A0A',
+  pill: '#0A0A0A',
+  pillText: 'rgba(200,255,60,0.85)',
+  pillBorder: '#0A0A0A',
+  dark: false,
 };
 const dark: typeof light = {
   bg: '#0A0A0A',
@@ -41,6 +45,10 @@ const dark: typeof light = {
   danger: '#FF6B5E',
   warn: '#E2B65C',
   dot: '#C8FF3C',
+  pill: '#1C1C1E',
+  pillText: '#EDEDEF',
+  pillBorder: '#2A2A2D',
+  dark: true,
 };
 
 export type Colors = typeof light;
