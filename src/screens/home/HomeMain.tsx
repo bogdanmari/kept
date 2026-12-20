@@ -130,21 +130,23 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
 
       <View onLayout={(e) => (secY.current.spaces = e.nativeEvent.layout.y)}>
         <Label title="Пространства" />
-        <View style={styles.spaces}>
-          {SPACES.filter((s) => HOME_SPACES.includes(s.id)).map((s) => (
+        <ScrollView {...ribbonProps} contentContainerStyle={styles.spaces}>
+          {HOME_SPACES.map((id) => SPACES.find((s) => s.id === id)!).map((s) => (
             <Pressable
               key={s.id}
               onPress={() => expand({ kind: 'space', id: s.id }, 'spaces')}
-              style={({ pressed }) => [styles.sq, { flex: 1, backgroundColor: c.surface }, pressed && { opacity: 0.6 }]}
+              style={({ pressed }) => [styles.sq, { width: 108, backgroundColor: c.surface }, pressed && { opacity: 0.6 }]}
             >
               <Icon name={s.icon} size={20} color={c.text} />
               <View>
                 <Text style={[styles.sqNum, { color: c.text }]}>{spaceCount[s.id]}</Text>
-                <Text style={{ fontSize: 12.5, fontWeight: '600', color: c.textDim, marginTop: 2 }}>{s.title}</Text>
+                <Text style={{ fontSize: 12.5, fontWeight: '600', color: c.textDim, marginTop: 2 }} numberOfLines={1}>
+                  {s.title}
+                </Text>
               </View>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       </View>
 
       <View style={{ flex: 1 }} onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>

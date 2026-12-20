@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Прогон Kept на эмуляторе в CI: нажимает по экранам и сохраняет скриншоты в ui-shots/.
+Не тест с «прошёл/упал», а запись того, что видно, — чтобы проверить чат, клавиатуру,
+карточки и пространства до того, как сборка попадёт на телефон."""
+import os, re, subprocess, time, xml.etree.ElementTree as ET
+
+PKG = 'app.kept.proto'
+OUT = 'ui-shots'
+os.makedirs(OUT, exist_ok=True)
+step = [0]
+notes = []
+
+
+def sh(*a, check=False):
+    r = subprocess.run(['adb', *a], capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(r.stderr)
+    return r.stdout
+
+
+def shot(name):
+    step[0] += 1
+    path = f'{OUT}/{step[0]:02d}-{name}.png'
+    with open(path, 'wb') as f:
+        f.write(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)
+    print('shot', path, flush=True)
+
+
+def note(s):
+    print('NOTE', s, flush=True)
+    notes.append(s)
+
+
+def nodes():
+    for _ in range(3):
+        sh('shell', 'uiautomator', 'dump', '/sdcard/ui.xml')
+        x = sh('shell', 'cat', '/sdcard/ui.xml')
+        if '<hierarchy' in x:
+            return list(ET.fromstring(x[x.index('<hierarchy'):]).iter('node'))
+        time.sleep(1)
+    note('uiautomator dump failed (UI busy?)')
+    return []
+
+
+def bounds(n):
+    a, b, c, d = map(int, re.findall(r'\d+', n.get('bounds')))
+    return a, b, c, d
+
+
+def find(pattern, attr=('text', 'content-desc'), ns=None):
+    rx = re.compile(pattern, re.I)
+    for n in ns if ns is not None else nodes():
+        for k in attr:
+            if rx.search(n.get(k) or ''):
+                return n
+    return None
+
+
+def tap_xy(x, y, wait=1.2):
+    sh('shell', 'input', 'tap', str(x), str(y))
+    time.sleep(wait)
+
+
+def tap(pattern, wait=1.5, required=True):
+    n = find(pattern)
+    if n is None:
+        if required:
+            note(f'not found: {pattern}')
+        return False
+    a, b, c, d = bounds(n)
+    tap_xy((a + c) // 2, (b + d) // 2, wait)
+    return True
+
+
+def key(code, wait=1.0):
+    sh('shell', 'input', 'keyevent', str(code))
+    time.sleep(wait)
+
+
+def text(s):
+    sh('shell', 'input', 'text', s.replace(' ', '%s'))
+    time.sleep(0.6)
+
+
+def size():
+    m = re.search(r'(\d+)x(\d+)', sh('shell', 'wm', 'size'))
+    return int(m.group(1)), int(m.group(2))
+
+
+def swipe(x1, y1, x2, y2, ms=250, wait=1.5):
+    sh('shell', 'input', 'swipe', str(x1), str(y1), str(x2), str(y2), str(ms))
+    time.sleep(wait)
+
+
+def top_activity_is_kept():
+    return PKG in sh('shell', 'dumpsys', 'activity', 'activities').split('mResumedActivity')[-1][:300]
+
+
+W, H = size()
+for p in ['POST_NOTIFICATIONS', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'RECORD_AUDIO', 'CAMERA']:
+    sh('shell', 'pm', 'grant', PKG, f'android.permission.{p}')
+sh('logcat', '-c')
+sh('shell', 'am', 'start', '-n', f'{PKG}/.MainActivity')
+time.sleep(20)
+shot('launch')
+tap(r'^позже$', required=False)
+time.sleep(1)
+shot('home-empty')
+
+# --- Чат: свайп вправо открывает чат слева
+swipe(int(W * 0.1), int(H * 0.5), int(W * 0.9), int(H * 0.5))
+shot('chat-empty')
+field = find(r'Сохрани или спроси', attr=('text', 'hint'))
+if field is None:
+    field = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+if field is None:
+    note('chat input not found')
+else:
+    a, b, c, d = bounds(field)
+    fy = (b + d) // 2
+    plus_x = max(10, a - 50)
+    tap_xy((a + c) // 2, fy, 2.5)
+    shot('chat-keyboard-open')
+    f2 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+    if f2 is not None:
+        note(f'input bounds closed={bounds(field)} open={bounds(f2)} screenH={H}')
+    for i in range(7):
+        if i:
+            key(66, 0.4)
+        text(f'line {i + 1}')
+    time.sleep(1)
+    shot('chat-multiline')
+    f3 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+    if f3 is not None:
+        note(f'input bounds after 7 lines={bounds(f3)}')
+    key(4, 2)
+    shot('chat-keyboard-closed')
+    f4 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+    if f4 is not None:
+        note(f'input bounds after keyboard closed={bounds(f4)}')
+    # очистить поле
+    tap_xy((a + c) // 2, bounds(f4)[1] + 30 if f4 is not None else fy, 1.5)
+    key(123, 0.3)
+    for _ in range(80):
+        sh('shell', 'input', 'keyevent', '67')
+    key(4, 1.5)
+    # «+»
+    f5 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+    if f5 is not None:
+        a, b, c, d = bounds(f5)
+        tap_xy(max(10, a - 50), (b + d) // 2, 1.8)
+        shot('chat-plus-sheet')
+        if find(r'Фото из галереи') is None:
+            note('plus sheet did not open')
+        key(4, 1.2)
+    # отправить сообщение — получится карточка
+    f6 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
+    if f6 is not None:
+        a, b, c, d = bounds(f6)
+        tap_xy((a + c) // 2, (b + d) // 2, 2)
+        text('Posmotret film Inception')
+        time.sleep(0.8)
+        tap_xy(c + 60, (b + d) // 2, 3)
+        shot('chat-sent')
+        time.sleep(12)
+        key(4, 1)
+        shot('chat-after-ai')
+
+# --- Карточка из чата: открыть и выйти
+if tap(r'Inception|Начало|Разбираю|Без названия|фильм', required=False):
+    time.sleep(1.5)
+    shot('card-from-chat')
+    key(4, 2)
+    shot('card-from-chat-back')
+    if find(r'^Чат$') is None:
+        note('after back from card: not in chat')
+
+# --- Главная: пространства, «Все», карточка из списка
+swipe(int(W * 0.9), int(H * 0.5), int(W * 0.1), int(H * 0.5))
+time.sleep(1)
+shot('home-with-card')
+for name in ['Галерея', 'Люди', 'Чек']:
+    if tap(name, 2, required=False):
+        shot(f'space-{name}')
+        key(4, 2)
+    else:
+        swipe(int(W * 0.8), int(H * 0.45), int(W * 0.3), int(H * 0.45), 300, 1)
+        if tap(name, 2):
+            shot(f'space-{name}')
+            key(4, 2)
+shot('home-after-spaces')
+if tap(r'^Все$', 2, required=False):
+    ns = nodes()
+    shot('all-cards')
+    # первая строка списка
+    row = find(r'Inception|Начало|Разбираю|фильм', ns=ns)
+    if row is not None:
+        a, b, c, d = bounds(row)
+        tap_xy((a + c) // 2, (b + d) // 2, 2.5)
+        shot('card-from-list')
+        t0 = time.time()
+        key(4, 2)
+        shot('card-from-list-back')
+        if find(r'Все карточки|Inception|Начало') is None:
+            note('after back from card in list: list not visible')
+        note(f'back response check took {time.time()-t0:.1f}s')
+        # второе открытие и стрелка «назад» в шапке
+        row = find(r'Inception|Начало|Разбираю|фильм')
+        if row is not None:
+            a, b, c, d = bounds(row)
+            tap_xy((a + c) // 2, (b + d) // 2, 2.5)
+            tap_xy(int(W * 0.07), int(H * 0.06), 2)
+            shot('card-back-arrow')
+    else:
+        note('card row not found in all-cards')
+    key(4, 1.5)
+
+# Лента справа
+swipe(int(W * 0.9), int(H * 0.5), int(W * 0.1), int(H * 0.5))
+shot('feed')
+
+if not top_activity_is_kept():
+    note('Kept is not in foreground at the end (crash?)')
+log = sh('logcat', '-d', '-v', 'brief', 'ReactNativeJS:V', 'AndroidRuntime:E', '*:S')
+open(f'{OUT}/logcat.txt', 'w').write(log)
+open(f'{OUT}/notes.txt', 'w').write('\n'.join(notes) + '\n')
+print('\n'.join(notes))

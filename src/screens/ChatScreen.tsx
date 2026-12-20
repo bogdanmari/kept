@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { memo, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { runAction } from '../ask';
 import { getCard, type Card } from '../cards';
@@ -17,8 +17,14 @@ import type { SharedFile } from '../originals';
 import { useNav } from '../nav';
 import { typeMeta, useColors } from '../theme';
 import { transcribe } from '../ai/transcribe';
+import { useKeyboardPad } from '../keyboard';
+import { Sheet } from '../components/Sheet';
 
 const WAVE_BARS = 28;
+/** Поле ввода растёт вместе с текстом до 6 строк, дальше прокручивается. */
+const LINE = 21;
+const FIELD_MIN = LINE + 20;
+const FIELD_MAX = LINE * 6 + 20;
 
 const EXAMPLES = [
   { icon: 'film' as const, text: 'Посмотреть «Сёгун», посоветовал Гоча' },
@@ -51,6 +57,14 @@ export function ChatScreen({
   const list = useRef<FlatList<ChatMessage>>(null);
   const [flash, setFlash] = useState<string | null>(focusId ?? null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const kbd = useKeyboardPad();
+
+  // Новое сообщение — сразу к нему (список перевёрнут, свежие внизу = в начале)
+  const count = useRef(messages.length);
+  useEffect(() => {
+    if (messages.length > count.current && !focusId) list.current?.scrollToOffset({ offset: 0, animated: true });
+    count.current = messages.length;
+  }, [messages.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Из карточки «Оригинал»: прокручиваем к сообщению и подсвечиваем его
   useEffect(() => {
@@ -66,7 +80,7 @@ export function ChatScreen({
   }, [focusId, messages.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.bg }}>
+    <View onLayout={kbd.onLayout} style={{ flex: 1, backgroundColor: c.bg, paddingBottom: active ? kbd.pad : 0 }}>
       <View style={[styles.head, { paddingTop: insets.top + 8 }]}>
         {onClose ? <IconButton icon="back" onPress={onClose} /> : <View style={{ width: 12 }} />}
         <Text style={[styles.title, { color: c.text }]}>Чат</Text>
@@ -78,7 +92,7 @@ export function ChatScreen({
         inverted
         keyExtractor={(m) => m.id}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode="on-drag"
         onScrollToIndexFailed={(e) => setTimeout(() => list.current?.scrollToIndex({ index: e.index, animated: true, viewPosition: 0.4 }), 300)}
         contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 18, flexGrow: 1 }}
         renderItem={({ item }) => <Message m={item} flash={item.id === flash} onReply={setReplyTo} />}
@@ -106,7 +120,7 @@ export function ChatScreen({
         }
       />
       <Composer active={active} context={context} seed={seed} onClearContext={() => setContext(null)} replyTo={replyTo} onClearReply={() => setReplyTo(null)} bottom={insets.bottom} />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -295,6 +309,7 @@ function Composer({ active, context, seed, onClearContext, replyTo, onClearReply
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const rec = useAudioRecorderState(recorder, 80);
   const [transcribing, setTranscribing] = useState(false);
+  const [fieldH, setFieldH] = useState(FIELD_MIN);
   // Живая волна: последние уровни громкости микрофона
   const levels = useRef<number[]>(Array(WAVE_BARS).fill(0));
   if (rec.isRecording) {
@@ -477,18 +492,18 @@ function Composer({ active, context, seed, onClearContext, replyTo, onClearReply
         </ScrollView>
       ) : null}
 
-      {attach ? (
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Pressable onPress={() => void pick(false)} style={[styles.attachBtn, { borderColor: c.border }]}>
-            <Icon name="image" size={18} color={c.text} />
-            <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>Галерея</Text>
+      <Sheet visible={attach} onClose={() => setAttach(false)} title="Добавить">
+        <View style={{ gap: 8 }}>
+          <Pressable onPress={() => void pick(false)} style={({ pressed }) => [styles.attachRow, { backgroundColor: c.surface, opacity: pressed ? 0.6 : 1 }]}>
+            <Icon name="image" size={20} color={c.text} />
+            <Text style={{ color: c.text, fontSize: 16, fontWeight: '600', flex: 1 }}>Фото из галереи</Text>
           </Pressable>
-          <Pressable onPress={() => void pick(true)} style={[styles.attachBtn, { borderColor: c.border }]}>
-            <Icon name="camera" size={18} color={c.text} />
-            <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>Камера</Text>
+          <Pressable onPress={() => void pick(true)} style={({ pressed }) => [styles.attachRow, { backgroundColor: c.surface, opacity: pressed ? 0.6 : 1 }]}>
+            <Icon name="camera" size={20} color={c.text} />
+            <Text style={{ color: c.text, fontSize: 16, fontWeight: '600', flex: 1 }}>Сфотографировать</Text>
           </Pressable>
         </View>
-      ) : null}
+      </Sheet>
 
       {recording ? (
         <View style={[styles.bar, { backgroundColor: c.surface, alignItems: 'center' }]}>
@@ -512,20 +527,31 @@ function Composer({ active, context, seed, onClearContext, replyTo, onClearReply
         </View>
       ) : (
         <View style={[styles.bar, { backgroundColor: c.surface }]}>
-          <Pressable onPress={() => setAttach((a) => !a)} hitSlop={6} style={styles.side}>
-            <View style={{ transform: [{ rotate: attach ? '45deg' : '0deg' }] }}>
-              <Icon name="plus" size={23} stroke={2.2} color={attach ? c.text : c.textDim} />
-            </View>
+          <Pressable
+            onPress={() => {
+              input.current?.blur();
+              setAttach(true);
+            }}
+            hitSlop={6}
+            style={({ pressed }) => [styles.side, { opacity: pressed ? 0.5 : 1 }]}
+          >
+            <Icon name="plus" size={23} stroke={2.2} color={c.textDim} />
           </Pressable>
           <TextInput
             ref={input}
             value={text}
-            onChangeText={setText}
+            onChangeText={(t) => {
+              setText(t);
+              if (!t) setFieldH(FIELD_MIN);
+            }}
+            onContentSizeChange={(e) => setFieldH(Math.max(FIELD_MIN, Math.min(FIELD_MAX, Math.ceil(e.nativeEvent.contentSize.height))))}
+            scrollEnabled={fieldH >= FIELD_MAX}
+            textAlignVertical="top"
             editable={!transcribing}
             placeholder={transcribing ? 'Расшифровываю…' : context?.hint ?? (context ? `Спроси про «${context.label}»` : 'Сохрани или спроси…')}
             placeholderTextColor={c.textDim}
             multiline
-            style={[styles.field, { color: c.text }]}
+            style={[styles.field, { color: c.text, height: fieldH }]}
           />
           {transcribing ? (
             <View style={styles.send}>
@@ -565,10 +591,10 @@ const styles = StyleSheet.create({
   ctx: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 32, borderRadius: 16, paddingHorizontal: 12 },
   prev: { width: 64, height: 64, borderRadius: 12 },
   prevX: { position: 'absolute', top: -4, right: -4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  attachBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, borderRadius: 19, borderWidth: 1, paddingHorizontal: 14 },
   bar: { flexDirection: 'row', alignItems: 'flex-end', borderRadius: 26, paddingLeft: 4, paddingRight: 5, paddingVertical: 5, minHeight: 52 },
   side: { width: 40, height: 42, alignItems: 'center', justifyContent: 'center' },
-  field: { flex: 1, fontSize: 16, maxHeight: 130, paddingTop: 10, paddingBottom: 10, paddingHorizontal: 4 },
+  field: { flex: 1, fontSize: 16, lineHeight: LINE, paddingTop: 10, paddingBottom: 10, paddingHorizontal: 4 },
+  attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, paddingHorizontal: 16, height: 56 },
   send: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   recDot: { width: 10, height: 10, borderRadius: 5, alignSelf: 'center', marginRight: 10 },
   wave: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 2, height: 36 },

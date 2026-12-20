@@ -7,20 +7,32 @@ import { allCards, favoriteCards, hiddenCards, type Card } from '../../cards';
 import { db } from '../../db';
 import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
+import { getType, typeFields } from '../../types';
+import { isEmptyValue } from '../../fields';
 
 /** Раздел, который «Все» разворачивает на месте. */
 export type Ex = { kind: 'cats' } | { kind: 'type'; id: string } | { kind: 'space'; id: Space } | { kind: 'recent' } | { kind: 'template'; id: string };
 
-/** Пространства и служебные списки. На главной квадратами только Карта и Календарь;
+/** Пространства и служебные списки. На главной лентой квадратов: Карта, Календарь, Галерея, Люди, Чек‑листы;
  * Избранное живёт в ленте категорий, Архив и Скрытое — в «Служебном» у всех категорий. */
 export const SPACES: { id: Space; title: string; icon: IconName }[] = [
   { id: 'map', title: 'Карта', icon: 'map' },
   { id: 'calendar', title: 'Календарь', icon: 'cal' },
+  { id: 'gallery', title: 'Галерея', icon: 'gallery' },
+  { id: 'people', title: 'Люди', icon: 'people' },
+  { id: 'checklists', title: 'Чек‑листы', icon: 'checklist' },
   { id: 'favorite', title: 'Избранное', icon: 'star' },
   { id: 'archive', title: 'Архив', icon: 'archive' },
   { id: 'hidden', title: 'Скрытое', icon: 'eyeoff' },
 ];
-export const HOME_SPACES: Space[] = ['map', 'calendar'];
+export const HOME_SPACES: Space[] = ['map', 'calendar', 'gallery', 'people', 'checklists'];
+/** Пространства, которые пока заглушки: квадрат есть, внутри «Скоро». */
+export const SOON_SPACES: Space[] = ['gallery', 'people', 'checklists'];
+
+/** Есть ли в карточке заполненный чек‑лист (поле категории с типом данных «Чек‑лист»). */
+function hasChecklist(card: Card): boolean {
+  return typeFields(getType(card.type)).some((f) => f.dtype === 'checklist' && !isEmptyValue(card.props[f.key]));
+}
 
 /** Сколько карточек в каждом пространстве. */
 export function spaceCounts(): Record<Space, number> {
@@ -30,6 +42,9 @@ export function spaceCounts(): Record<Space, number> {
     favorite: one('SELECT COUNT(*) n FROM cards WHERE favorite = 1 AND archived_at IS NULL'),
     calendar: applyView(active, VIEWS.calendar).length,
     map: applyView(active, VIEWS.map).length,
+    gallery: active.filter((x) => typeof x.props.image === 'string').length,
+    people: new Set(active.flatMap((x) => (x.with_whom ? x.with_whom.split(/,|\sи\s/).map((n) => n.trim().toLowerCase()).filter(Boolean) : []))).size,
+    checklists: active.filter((x) => hasChecklist(x)).length,
     archive: one('SELECT COUNT(*) n FROM cards WHERE archived_at IS NOT NULL'),
     hidden: one('SELECT COUNT(*) n FROM cards WHERE hidden = 1'),
   };
@@ -41,6 +56,9 @@ export function spaceCards(id: Space): Card[] {
   if (id === 'hidden') return hiddenCards();
   if (id === 'archive') return allCards(true).filter((x) => x.archived_at);
   const active = allCards(false);
+  if (id === 'gallery') return active.filter((x) => typeof x.props.image === 'string');
+  if (id === 'people') return active.filter((x) => !!x.with_whom);
+  if (id === 'checklists') return active.filter((x) => hasChecklist(x));
   return applyView(active, id === 'calendar' ? VIEWS.calendar : VIEWS.map);
 }
 

@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   build:
+    # Коммиты с [ui-test] только проверяются на эмуляторе (ui-test.yml), без релиза
+    if: ${{ !contains(github.event.head_commit.message, '[ui-test]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

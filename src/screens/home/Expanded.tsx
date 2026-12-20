@@ -17,7 +17,7 @@ import { VIEWS } from '../../views/configs';
 import { applyView } from '../../views/engine';
 import { CalendarScreen } from '../CalendarScreen';
 import { MapScreen } from '../MapScreen';
-import { cardsWord, spaceCards, spaceCounts, SPACES, Tile, type Ex } from './shared';
+import { cardsWord, spaceCards, spaceCounts, SOON_SPACES, SPACES, Tile, type Ex } from './shared';
 import { SelectionBar, SelectionHeader, useSelection, type Selection } from '../../components/Selection';
 
 function titleOf(ex: Ex): string {
@@ -202,6 +202,14 @@ function Body({ ex, onPush, onBack, onSel }: { ex: Ex; onPush: (e: Ex) => void; 
     );
   }
 
+  if (ex.kind === 'space' && SOON_SPACES.includes(ex.id)) {
+    return (
+      <Animated.View style={{ flex: 1, opacity: fade }}>
+        <SoonSpace id={ex.id} />
+      </Animated.View>
+    );
+  }
+
   if (ex.kind === 'space') {
     return (
       <Animated.View style={{ flex: 1, opacity: fade }}>
@@ -219,6 +227,28 @@ function Body({ ex, onPush, onBack, onSel }: { ex: Ex; onPush: (e: Ex) => void; 
         <Cards q={q} type={ex.kind === 'type' ? ex.id : null} onOpen={(id) => nav.push({ name: 'card', id })} onSel={onSel} />
       )}
     </Animated.View>
+  );
+}
+
+const SOON_TEXT: Partial<Record<Space, string>> = {
+  gallery: 'Всё, у чего есть картинка: фото, обложки, постеры. Плитка разной высоты, как в Pinterest.',
+  people: 'Все, кто упоминается в карточках. Под именем самое важное: ближайший повод или сколько карточек.',
+  checklists: 'Все списки из всех карточек с прогрессом. Пункты можно будет отмечать прямо здесь.',
+};
+
+/** Заглушка пространства, которое ещё делаем. */
+function SoonSpace({ id }: { id: Space }) {
+  const c = useColors();
+  const s = SPACES.find((x) => x.id === id);
+  return (
+    <View style={{ flex: 1, paddingHorizontal: 28, justifyContent: 'center', paddingBottom: 80 }}>
+      <View style={[styles.soonIcon, { backgroundColor: c.surface }]}>
+        <Icon name={s?.icon ?? 'dot'} size={30} color={c.text} />
+      </View>
+      <Text style={{ color: c.textDim, fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 22 }}>Скоро</Text>
+      <Text style={{ color: c.text, fontSize: 30, fontWeight: '900', letterSpacing: -1.2, lineHeight: 34, marginTop: 6 }}>{s?.title}</Text>
+      <Text style={{ color: c.textDim, fontSize: 15, lineHeight: 22, marginTop: 10 }}>{SOON_TEXT[id]}</Text>
+    </View>
   );
 }
 
@@ -338,6 +368,7 @@ function Cards({ q, type, space, onOpen, onSel }: { q: string; type: string | nu
 }
 
 const styles = StyleSheet.create({
+  soonIcon: { width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   panel: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 18 },
   title: { flex: 1, fontSize: 26, fontWeight: '800', letterSpacing: -1 },

@@ -9,6 +9,7 @@ import { Expanded } from './home/Expanded';
 import { HomeMain } from './home/HomeMain';
 import type { Ex } from './home/shared';
 import { TodayScreen } from './TodayScreen';
+import { useKeyboardOpen } from '../keyboard';
 
 /** Слева чат, в центре главная, справа «Лента». */
 const PAGES: { id: 'chat' | 'home' | 'today'; icon: IconName | 'dot' }[] = [
@@ -26,6 +27,7 @@ export function HomeScreen() {
   const [page, setPage] = useState(HOME);
   const [search, setSearch] = useState(false);
   const [ribbon, setRibbon] = useState(false);
+  const kbOpen = useKeyboardOpen();
   const [ex, setEx] = useState<{ stack: Ex[]; fromY: number; closing: boolean } | null>(null);
 
   const go = (i: number, animated = true) => {
@@ -74,6 +76,12 @@ export function HomeScreen() {
         scrollEnabled={!ex && !search && !ribbon}
         keyboardShouldPersistTaps="handled"
         contentOffset={{ x: HOME * width, y: 0 }}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          // Страница меняется, как только перелистнули больше половины, — значки внизу сразу знают, где мы
+          const p = Math.round(e.nativeEvent.contentOffset.x / width);
+          if (p !== page) setPage(p);
+        }}
         onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))}
       >
         <View style={{ width }}>
@@ -96,7 +104,7 @@ export function HomeScreen() {
           onClosed={() => setEx(null)}
         />
       ) : null}
-      {!ex && !search && page !== 0 ? <Pager page={page} /> : null}
+      {!ex && !search && !kbOpen && page !== 0 ? <Pager page={page} /> : null}
     </View>
   );
 }
