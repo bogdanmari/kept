@@ -58,12 +58,15 @@ def bounds(n):
 
 
 def find(pattern, attr=('text', 'content-desc'), ns=None):
+    # Берём последнее совпадение: экран, открытый поверх, идёт в дереве позже того, что под ним
     rx = re.compile(pattern, re.I)
+    hit = None
     for n in ns if ns is not None else nodes():
         for k in attr:
             if rx.search(n.get(k) or ''):
-                return n
-    return None
+                hit = n
+                break
+    return hit
 
 
 def dismiss_system():

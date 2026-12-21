@@ -166,7 +166,6 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
   const row = (
     <Pressable
       onPress={tapRow}
-      onPressIn={() => console.log('[row] pressIn', card.id.slice(-4))}
       onLongPress={onLongPress}
       delayLongPress={350}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed || selected ? c.surface : c.bg }]}
