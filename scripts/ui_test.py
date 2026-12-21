@@ -343,6 +343,8 @@ shot('feed')
 
 if not top_activity_is_kept():
     note('Kept is not in foreground at the end (crash?)')
+for l in log_lines('[vault]'):
+    note(l[-160:])
 log = sh('logcat', '-d', '-v', 'time', 'ReactNativeJS:V', 'ReactNative:V', 'AndroidRuntime:E', '*:S')
 open(f'{OUT}/logcat.txt', 'w').write(log)
 open(f'{OUT}/notes.txt', 'w').write('\n'.join(notes) + '\n')

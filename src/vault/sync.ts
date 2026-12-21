@@ -349,6 +349,7 @@ export async function rebuildFromFolder(): Promise<{ cards: number; broken: numb
       await yieldUi(8);
     }
     log('info', `Собрано из папки: карточек ${r.ok}, битых ${r.broken}, сохранений ${saves}`);
+    console.log(`[vault] rebuild cards=${r.ok} broken=${r.broken} saves=${saves}`);
     return { cards: r.ok, broken: r.broken, saves };
   } finally {
     setProgress(null);
@@ -430,10 +431,12 @@ export async function scanFolder(force = false): Promise<void> {
           }
           putState(k.key, cardSig(id), k.name, k.uri, m);
           changed = true;
+          console.log(`[vault] re-read hand-edited ${k.name}`);
         }
       }
       if (i % 20 === 19) await yieldUi(8);
     }
+    console.log(`[vault] scan known=${known.length} missing=${missing.length} changed=${changed}`);
     if (missing.length) {
       // Файл карточки удалили в папке — удаляем карточку. Но если пропало слишком много сразу,
       // скорее всего, папка недоступна: ничего не трогаем.
