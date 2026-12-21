@@ -148,8 +148,9 @@ def cat(path):
 
 
 def back_home():
-    for _ in range(4):
-        if find(r'Пространства') is not None and find(r'^Оформление$') is None:
+    # Узлы главной видны и под открытыми экранами, поэтому смотрим на заголовки экранов поверх
+    for _ in range(5):
+        if find(r'^(Все карточки|Оформление|Данные|Недавнее ·.*)$') is None and find(r'Файл повреждён|Открыть как текст') is None:
             return
         key(4, 1.2)
 
@@ -302,16 +303,15 @@ if find(r'Восстановить файл') is not None:
     tap(r'Восстановить файл', 2)
     time.sleep(4)
     note(f'agents after restore: {ls(K + "/Settings/agents")}')
-if tap(r'^Все$', 2, required=False):
-    if scroll_to(r'Переименована руками', 14):
-        shot('renamed-card-in-list')
-    else:
-        note('hand-renamed card not found in list')
+time.sleep(3)
+note(f'renamed file present: {[c for c in ls(K + "/Cards") if c.startswith("Переименована")]}; old present: {target in ls(K + "/Cards")}')
 back_home()
 
 # --- Пересборка из папки: битая карточка появляется как «Файл повреждён»
 tap(r'^gear$', 2)
-if scroll_to(r'Собрать заново из папки'):
+if not scroll_to(r'Собрать заново из папки'):
+    note('rebuild line not found in settings')
+else:
     tap(r'Собрать заново из папки', 2)
     tap(r'^Собрать$', 0.5)
     tr = time.time()
