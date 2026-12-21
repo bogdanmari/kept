@@ -1,12 +1,11 @@
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/Text';
 import { Icon, type IconName } from '../components/Icon';
 import { Header, IconButton } from '../components/ui';
 import { errorMessage, log } from '../db/log';
-import { Alert } from 'react-native';
 import { openKeptFolder, pickFolder, savedFolder } from '../folder';
 import { VaultIssues } from '../components/VaultIssues';
 import { useVaultProgress } from '../vault/issues';
