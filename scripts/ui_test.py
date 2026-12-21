@@ -124,9 +124,65 @@ def top_activity_is_kept():
 
 
 W, H = size()
+
+
+def epoch():
+    return float(sh('shell', 'date', '+%s.%N').strip() or 0)
+
+
+def log_lines(pattern):
+    out = sh('logcat', '-d', '-v', 'epoch', 'ReactNativeJS:V', '*:S')
+    return [l for l in out.splitlines() if pattern in l]
+
+
+def ls(path):
+    return [x for x in sh('shell', 'ls', '-1', path).splitlines() if x and 'No such file' not in x]
+
+
+def back_home():
+    for _ in range(4):
+        if find(r'Пространства') is not None and find(r'^Оформление$') is None:
+            return
+        key(4, 1.2)
+
+
+def scroll_to(pattern, tries=6):
+    for _ in range(tries):
+        if find(pattern) is not None:
+            return True
+        swipe(W // 2, int(H * 0.75), W // 2, int(H * 0.3), 300, 1.2)
+    return find(pattern) is not None
+
+
+def tap_card_timed(label):
+    """Нажать на строку карточки и замерить по журналу, через сколько открылся экран карточки."""
+    row = find(r'^(Заметка|Сакартвело|Купить|Сёгун|Дюна|Мастер) ')
+    if row is None:
+        note(f'{label}: no card row to tap')
+        return
+    a, b, c, d = bounds(row)
+    before = len(log_lines('[card] open'))
+    t0 = epoch()
+    tap_xy((a + c) // 2, (b + d) // 2, 0.2)
+    lat = None
+    for _ in range(40):
+        lines = log_lines('[card] open')
+        if len(lines) > before:
+            try:
+                lat = float(lines[-1].split()[0]) - t0
+            except Exception:  # noqa
+                lat = -1
+            break
+        time.sleep(0.25)
+    note(f'{label}: card opened after {lat if lat is None else round(lat, 2)}s (tap -> [card] open)')
+    time.sleep(1)
+    key(4, 1.2)
+
+
 time.sleep(25)
 dismiss_system()
 sh('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
+sh('shell', 'mkdir', '-p', '/sdcard/Documents')
 for p in ['POST_NOTIFICATIONS', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'RECORD_AUDIO', 'CAMERA']:
     sh('shell', 'pm', 'grant', PKG, f'android.permission.{p}')
 sh('logcat', '-c')
@@ -134,173 +190,135 @@ sh('shell', 'am', 'start', '-n', f'{PKG}/.MainActivity')
 time.sleep(20)
 dismiss_system()
 shot('launch')
-tap(r'^позже$', required=False)
-time.sleep(1)
-shot('home-empty')
 
-# --- Чат: свайп вправо открывает чат слева
-for attempt in range(4):
-    swipe(int(W * 0.2), int(H * 0.6), int(W * 0.85), int(H * 0.6), 350, 2)
-    if find(r'^Чат$') is not None:
-        break
-    note(f'chat swipe attempt {attempt + 1} did not open chat')
-shot('chat-empty')
-field = find(r'Сохрани или спроси', attr=('text', 'hint'))
-if field is None:
-    field = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-if field is None:
-    note('chat input not found')
+# --- Папка: «Разрешить» → системный выбор папки → «Использовать эту папку» → «Разрешить»
+if tap(r'^Разрешить$', 3, required=False):
+    shot('picker')
+    for pat in [r'USE THIS FOLDER|Использовать эту папку', r'^ALLOW$|^Разрешить$']:
+        if not tap(pat, 3, required=False):
+            note(f'picker: not found {pat}')
+        shot('picker-step')
+    time.sleep(4)
 else:
-    a, b, c, d = bounds(field)
-    fy = (b + d) // 2
-    plus_x = max(10, a - 50)
-    tap_xy((a + c) // 2, fy, 2.5)
-    shot('chat-keyboard-open')
-    f2 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-    if f2 is not None:
-        note(f'input bounds closed={bounds(field)} open={bounds(f2)} screenH={H}')
-    for i in range(7):
-        if i:
-            key(66, 0.4)
-        text(f'line {i + 1}')
-    time.sleep(1)
-    shot('chat-multiline')
-    f3 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-    if f3 is not None:
-        note(f'input bounds after 7 lines={bounds(f3)}')
-    key(4, 2)
-    shot('chat-keyboard-closed')
-    f4 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-    if f4 is not None:
-        note(f'input bounds after keyboard closed={bounds(f4)}')
-    # очистить поле
-    tap_xy((a + c) // 2, bounds(f4)[1] + 30 if f4 is not None else fy, 1.5)
-    sh('shell', 'input', 'keycombination', '113', '29')  # Ctrl+A
-    time.sleep(0.4)
-    key(67, 0.5)
-    key(4, 1.5)
-    # «+»
-    f5 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-    if f5 is not None:
-        a, b, c, d = bounds(f5)
-        tap_xy(max(10, a - 50), d - 55, 1.8)  # «+» стоит внизу строки
-        shot('chat-plus-sheet')
-        if find(r'Фото из галереи') is None:
-            note('plus sheet did not open')
-        else:
-            key(4, 1.2)
-    # отправить сообщение — получится карточка
-    f6 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-    if f6 is not None:
-        a, b, c, d = bounds(f6)
-        tap_xy((a + c) // 2, (b + d) // 2, 2)
-        text('Posmotret film Inception')
-        time.sleep(0.8)
-        f7 = next((n for n in nodes() if n.get('class', '').endswith('EditText')), None)
-        if f7 is not None:
-            a, b, c, d = bounds(f7)
-        tap_xy(c + 60, d - 55, 3)  # кнопка «отправить» справа внизу строки
-        shot('chat-sent')
-        time.sleep(12)
-        key(4, 1)
-        shot('chat-after-ai')
+    note('folder alert not shown')
+shot('home-after-folder')
+note(f'Kept folder after connect: {ls("/sdcard/Documents/Kept")}')
+time.sleep(8)
+note(f'Settings after 8s: {ls("/sdcard/Documents/Kept/Settings")} agents: {ls("/sdcard/Documents/Kept/Settings/agents")}')
 
-# --- Карточка из чата: открыть и выйти
-chips = [n for n in nodes() if re.search(r'Inception|Начало|Разбираю|Без названия', n.get('text') or '') and not (n.get('class') or '').endswith('EditText')]
-chip = chips[-1] if chips else None  # последний — плашка карточки в ответе Kept, под пузырём
-if chip is None:
-    note('no card chip in chat after send')
+# --- 300 тестовых карточек: долгое нажатие на «Версия» в настройках
+tap(r'^gear$', 2)
+shot('settings')
+if scroll_to(r'^Версия$'):
+    v = find(r'^Версия$')
+    a, b, c, d = bounds(v)
+    swipe((a + c) // 2, (b + d) // 2, (a + c) // 2, (b + d) // 2, 2000, 1.5)
+    shot('test-data-alert')
+    t_gen = epoch()
+    if not tap(r'^Добавить$', 2):
+        note('test data alert not shown')
+    time.sleep(6)
+    shot('test-data-added')
 else:
-    a, b, c, d = bounds(chip)
-    tap_xy((a + c) // 2, (b + d) // 2, 1.5)
-    time.sleep(1.5)
-    shot('card-from-chat')
-    key(4, 2)
-    shot('card-from-chat-back')
-    if find(r'^Чат$') is None:
-        note('after back from card: not in chat')
+    note('version line not found in settings')
+back_home()
+shot('home-300')
 
-# --- Главная: пространства, «Все», карточка из списка
-swipe(int(W * 0.8), int(H * 0.6), int(W * 0.15), int(H * 0.6), 350)
-time.sleep(1)
-shot('home-with-card')
-for name in ['Галерея', 'Люди', 'Чек']:
-    if tap(name, 2, required=False):
-        shot(f'space-{name}')
-        key(4, 2)
-    else:
-        swipe(int(W * 0.8), int(H * 0.2), int(W * 0.3), int(H * 0.2), 300, 1)
-        if tap(name, 2):
-            shot(f'space-{name}')
-            key(4, 2)
-shot('home-after-spaces')
-# Карточка из «Недавнего» на главной
-row = find(r'Inception|Начало|Posmotret')
-if row is not None:
-    a, b, c, d = bounds(row)
-    tap_xy((a + c) // 2, (b + d) // 2, 1)
-    shot('card-from-home-1s')
-    time.sleep(3)
-    shot('card-from-home-4s')
-    key(4, 2)
-    shot('card-from-home-back')
-else:
-    note('no recent row on home')
+# --- Пока Kept пишет файлы в папку, интерфейс должен отвечать
+counts = []
+for i in range(6):
+    tap_card_timed(f'during mirror #{i + 1}')
+    counts.append(len(ls('/sdcard/Documents/Kept/Cards')))
+note(f'card files while tapping: {counts}')
 if tap(r'^Все$', 2, required=False):
-    ns = nodes()
-    shot('all-cards')
-    # первая строка списка
-    row = find(r'Inception|Начало|Разбираю|фильм', ns=ns)
-    if row is not None:
-        a, b, c, d = bounds(row)
-        note(f'list row text bounds={bounds(row)}')
-        tap_xy((a + c) // 2, (b + d) // 2, 1)
-        shot('card-from-list-1s')
-        if find(r'Изменить') is None:
-            note('list tap #1 (title) did not open; trying thumbnail area')
-            tap_xy(int(W * 0.08), (b + d) // 2 + 10, 1.5)
-            if find(r'Изменить') is None:
-                note('list tap #2 (thumbnail) did not open either')
-        time.sleep(3)
-        shot('card-from-list')
-        t0 = time.time()
-        key(4, 2)
-        shot('card-from-list-back')
-        if find(r'Все карточки') is None:
-            note('back from card closed the list too (or card never opened)')
-        if find(r'Все карточки|Inception|Начало') is None:
-            note('after back from card in list: list not visible')
-        note(f'back response check took {time.time()-t0:.1f}s')
-        # долгое нажатие включает выбор
-        row = find(r'Inception|Начало|Posmotret')
-        if row is not None:
-            a, b, c, d = bounds(row)
-            swipe((a + c) // 2, (b + d) // 2, (a + c) // 2, (b + d) // 2, 900, 1.5)
-            shot('list-long-press')
-            if find(r'Выбрано') is None:
-                note('long press did not start selection')
-            key(4, 1.5)
-        # смахивание влево показывает «В архив» и «Удалить»
-        row = find(r'Inception|Начало|Posmotret')
-        if row is not None:
-            a, b, c, d = bounds(row)
-            swipe(int(W * 0.8), (b + d) // 2, int(W * 0.35), (b + d) // 2, 300, 1.5)
-            shot('list-swipe')
-            if find(r'^Удалить$') is None:
-                note('swipe did not reveal actions')
-            tap_xy(int(W * 0.3), (b + d) // 2, 1)
-        # второе открытие и стрелка «назад» в шапке
-        row = find(r'Inception|Начало|Разбираю|фильм')
-        if row is not None:
-            a, b, c, d = bounds(row)
-            tap_xy((a + c) // 2, (b + d) // 2, 2.5)
-            tap_xy(int(W * 0.07), int(H * 0.06), 2)
-            shot('card-back-arrow')
-    else:
-        note('card row not found in all-cards')
+    for i in range(3):
+        swipe(W // 2, int(H * 0.8), W // 2, int(H * 0.25), 150, 0.6)
+    shot('all-cards-scrolled')
+    tap_card_timed('from list during mirror')
     key(4, 1.5)
-    if find(r'^Все$') is None and find(r'Пространства') is None:
-        key(4, 1.5)
+back_home()
+
+# Ждём, пока всё запишется
+t0 = time.time()
+last = -1
+for _ in range(60):
+    n = len(ls('/sdcard/Documents/Kept/Cards'))
+    if n == last and n >= 300:
+        break
+    last = n
+    time.sleep(5)
+saves = sum(len(ls(f'/sdcard/Documents/Kept/Saves/{m}')) for m in ls('/sdcard/Documents/Kept/Saves'))
+note(f'mirror done: cards={len(ls("/sdcard/Documents/Kept/Cards"))} saves={saves} chat={ls("/sdcard/Documents/Kept/Chat")} waited={time.time()-t0:.0f}s')
+tap_card_timed('after mirror')
+cards = ls('/sdcard/Documents/Kept/Cards')
+sample = next((c for c in cards if c.startswith('Сакартвело')), cards[0] if cards else None)
+if sample:
+    body = sh('shell', 'cat', f'/sdcard/Documents/Kept/Cards/{sample}')
+    open(f'{OUT}/sample-card.md', 'w').write(body)
+    note(f'sample card {sample}:\n' + body[:900])
+m0 = (ls('/sdcard/Documents/Kept/Saves') or [''])[0]
+s0 = (ls(f'/sdcard/Documents/Kept/Saves/{m0}') or [''])[0]
+if s0:
+    note(f'sample save {m0}/{s0}: {ls(f"/sdcard/Documents/Kept/Saves/{m0}/{s0}")}\n' + sh('shell', 'cat', f'/sdcard/Documents/Kept/Saves/{m0}/{s0}/text.md')[:400])
+chat = ls('/sdcard/Documents/Kept/Chat')
+if chat:
+    note('chat file head:\n' + sh('shell', 'cat', f'/sdcard/Documents/Kept/Chat/{chat[-1]}')[:500])
+note('categories.json head:\n' + sh('shell', 'cat', '/sdcard/Documents/Kept/Settings/categories.json')[:400])
+
+# --- Правки в папке руками: карточка, удалённый агент, битые настройки, битая карточка
+K = '/sdcard/Documents/Kept'
+target = next((c for c in cards if c.startswith('Заметка')), None)
+if target:
+    sh('shell', f"sed -i 's/^title: .*/title: Переименована руками/' '{K}/Cards/{target}'")
+sh('shell', 'rm', f'{K}/Settings/agents/librarian.md')
+sh('shell', f"echo '{{ broken json' > {K}/Settings/rules.json")
+sh('shell', f"printf 'просто текст без шапки\\nвторая строка' > '{K}/Cards/Битая карточка.md'")
+sh('shell', 'am', 'force-stop', PKG)
+time.sleep(2)
+sh('shell', 'am', 'start', '-n', f'{PKG}/.MainActivity')
+time.sleep(15)
+dismiss_system()
+shot('home-after-hand-edits')
+if find(r'rules.json') is None:
+    note('no banner for broken rules.json')
+if find(r'librarian.md') is None:
+    note('no banner for deleted agent file')
+if find(r'Восстановить файл') is not None:
+    tap(r'Восстановить файл', 2)
+    time.sleep(4)
+    note(f'agents after restore: {ls(K + "/Settings/agents")}')
+tap(r'^search$', 2)
+text('Pereimenovana')
+time.sleep(1)
+shot('search-renamed')
+key(4, 1)
+key(4, 1)
+back_home()
+
+# --- Пересборка из папки: битая карточка появляется как «Файл повреждён»
+tap(r'^gear$', 2)
+if scroll_to(r'Собрать заново из папки'):
+    tap(r'Собрать заново из папки', 2)
+    tap(r'^Собрать$', 2)
+    for _ in range(40):
+        time.sleep(3)
+        if find(r'Готово: карточек|^Собрать заново из папки$') is not None:
+            break
+    shot('rebuild-done')
+back_home()
+time.sleep(2)
+note(f'after rebuild: cards files={len(ls(K + "/Cards"))}')
+if tap(r'^Все$', 2, required=False):
+    if scroll_to(r'Битая карточка', 12):
+        tap(r'Битая карточка', 2)
+        shot('broken-card')
+        if find(r'Файл повреждён') is None:
+            note('broken card banner not shown')
+        tap(r'Открыть как текст', 1.5, required=False)
+        shot('broken-card-text')
+    else:
+        note('broken card not found in list')
+back_home()
 
 # Лента справа
 swipe(int(W * 0.8), int(H * 0.6), int(W * 0.15), int(H * 0.6), 350)

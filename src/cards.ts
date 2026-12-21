@@ -40,14 +40,6 @@ export type CardRow = {
 
 export type Props = {
   city?: string;
-  category?: string;
-  year?: number;
-  film_kind?: string;
-  author?: string;
-  book_kind?: string;
-  source_site?: string;
-  price?: string;
-  note_text?: string;
   transcript?: string;
   search_query?: string;
   clarify?: string;
@@ -79,13 +71,13 @@ type Fields = Record<string, unknown> & { props: Props };
 const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : typeof v === 'string' && v.trim() && isFinite(+v) ? +v : null);
 
-/** Достаёт из ответа ИИ список карточек (новый формат {cards:[...]} или старый — одна карточка). */
+/** Достаёт из ответа ИИ список карточек {cards:[...]}. */
 export function aiCards(raw: Record<string, unknown>): Record<string, unknown>[] {
-  if (Array.isArray(raw.cards)) return raw.cards.filter((c) => c && typeof c === 'object') as Record<string, unknown>[];
-  return [raw];
+  return Array.isArray(raw.cards) ? (raw.cards.filter((c) => c && typeof c === 'object') as Record<string, unknown>[]) : [];
 }
 
-const LEGACY_PROPS = ['city', 'category', 'film_kind', 'author', 'book_kind', 'source_site', 'price', 'note_text', 'transcript', 'search_query', 'clarify', 'entity_kind'];
+/** Служебные значения из ответа ИИ, которые хранятся в props. */
+const AI_PROPS = ['city', 'search_query', 'clarify', 'entity_kind'];
 
 /** Код переводит одну карточку из ответа ИИ в поля карточки. */
 export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unknown>): Fields {
@@ -93,12 +85,10 @@ export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unkn
   const type = t && typeExists(t) ? t : ensureNoteType();
   const tags = Array.isArray(j.tags) ? (j.tags as unknown[]).map(s).filter(Boolean).slice(0, 5) : [];
   const props: Props = {};
-  for (const k of LEGACY_PROPS) {
+  for (const k of AI_PROPS) {
     const v = s(j[k]);
     if (v) props[k] = v;
   }
-  const year = n(j.year);
-  if (year) props.year = Math.round(year);
   const own = typeFields(getType(type));
   if (Array.isArray(j.fields)) {
     for (const f of j.fields as { key?: unknown; value?: unknown }[]) {
@@ -134,6 +124,32 @@ export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unkn
   };
 }
 
+/** Карточка, прочитанная из файла папки Kept (см. vault/format.ts), в поля карточки. */
+export function folderToFields(c: Record<string, unknown>): Fields {
+  const props = c.props && typeof c.props === 'object' && !Array.isArray(c.props) ? { ...(c.props as Props) } : {};
+  const type = s(c.type);
+  return {
+    type: type && typeExists(type) ? type : ensureNoteType(),
+    title: s(c.title) ?? '',
+    summary: s(c.summary),
+    date_start: normalizeDate(c.date_start),
+    date_end: normalizeDate(c.date_end),
+    with_whom: s(c.with_whom),
+    place_name: s(c.place_name),
+    address: s(c.address),
+    lat: n(c.lat),
+    lon: n(c.lon),
+    tags: Array.isArray(c.tags) ? (c.tags as unknown[]).map(s).filter(Boolean) : [],
+    expires_at: normalizeDate(c.expires_at),
+    archived_at: s(c.archived_at),
+    favorite: c.favorite ? 1 : 0,
+    hidden: c.hidden ? 1 : 0,
+    entity_ref: s(c.entity_ref),
+    confidence: n(c.confidence),
+    props,
+  };
+}
+
 function applyField(f: Fields, field: string, value: unknown) {
   if (field.startsWith('props.')) {
     const k = field.slice(6);
@@ -154,9 +170,16 @@ export function assembleCard(cardId: string) {
     card.original_id,
   );
   let f: Fields | null = null;
+  let fromFolder = false;
   for (const r of results) {
     try {
       const raw = JSON.parse(r.raw_json);
+      if (raw && raw.folder && raw.card && (raw.slot ?? 0) === (card.slot ?? 0)) {
+        // Карточка из файла в папке Kept: файл — это уже готовая карточка со всеми правками
+        f = folderToFields(raw.card);
+        fromFolder = true;
+        break;
+      }
       const item = aiCards(raw)[card.slot ?? 0];
       if (item) {
         f = aiToFields(item, raw);
@@ -164,20 +187,20 @@ export function assembleCard(cardId: string) {
       }
     } catch {}
   }
-  if (f) {
-    // ok
-  } else {
+  if (!f) {
     const c = parseCard(card);
     // Карточка «вручную»: всё в правках, основа пустая (иначе «Отмена» не вернула бы старое название)
     const manual = d.getFirstSync<{ s: string | null }>('SELECT source_app s FROM originals WHERE id = ?', card.original_id)?.s === 'manual';
     f = { type: c.type, title: manual ? '' : c.title, props: {}, tags: [] };
   }
   f = f as Fields;
-  f.archived_at = null;
-  f.entity_ref = null;
-  f.favorite = 0;
-  f.hidden = 0;
-  const enr = d.getAllSync<{ field: string; value: string | null }>('SELECT field, value FROM enrichments WHERE card_id = ?', cardId);
+  if (!fromFolder) {
+    f.archived_at = null;
+    f.entity_ref = null;
+    f.favorite = 0;
+    f.hidden = 0;
+  }
+  const enr = fromFolder ? [] : d.getAllSync<{ field: string; value: string | null }>('SELECT field, value FROM enrichments WHERE card_id = ?', cardId);
   for (const e of enr) {
     const v = e.value === null ? null : JSON.parse(e.value);
     // Дополнения не затирают то, что уже дал ИИ, кроме координат и ссылок на объект

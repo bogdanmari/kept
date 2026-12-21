@@ -1,10 +1,15 @@
+import { Directory, Paths } from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 
 let _db: SQLite.SQLiteDatabase | null = null;
+/** База создана только что (первый запуск или после старой сборки): можно собрать её из папки Kept. */
+export let freshDb = false;
 
-const MIGRATIONS: string[] = [
-  `
-  CREATE TABLE IF NOT EXISTS originals (
+/** Версия схемы. Старых форматов больше нет: при другой версии база создаётся заново (данные живут в папке Kept). */
+const SCHEMA_VERSION = 100;
+
+const SCHEMA = `
+  CREATE TABLE originals (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,            -- link | text | photo | audio
     file_path TEXT,
@@ -15,9 +20,12 @@ const MIGRATIONS: string[] = [
     note_audio_path TEXT,
     source_app TEXT,
     meta TEXT,
-    captured_at TEXT NOT NULL
+    captured_at TEXT NOT NULL,
+    lat REAL,
+    lon REAL,
+    dir TEXT                       -- папка сохранения внутри Kept: Saves/2026-12/2026-12-21 10-15-03
   );
-  CREATE TABLE IF NOT EXISTS cards (
+  CREATE TABLE cards (
     id TEXT PRIMARY KEY,
     original_id TEXT NOT NULL,
     type TEXT,
@@ -38,30 +46,38 @@ const MIGRATIONS: string[] = [
     state TEXT NOT NULL DEFAULT 'pending',  -- pending | ready | error
     error TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
+    slot INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    types TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS cards_state ON cards(state);
-  CREATE INDEX IF NOT EXISTS cards_date ON cards(date_start);
-  CREATE TABLE IF NOT EXISTS ai_results (
+  CREATE INDEX cards_state ON cards(state);
+  CREATE INDEX cards_date ON cards(date_start);
+  CREATE INDEX cards_orig ON cards(original_id, slot);
+  CREATE INDEX cards_created ON cards(created_at);
+  CREATE TABLE ai_results (
     id TEXT PRIMARY KEY,
     card_id TEXT NOT NULL,
+    original_id TEXT,
     skill_id TEXT,
     skill_version INTEGER,
     model TEXT,
     raw_json TEXT,
     created_at TEXT NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS ai_results_card ON ai_results(card_id, created_at);
-  CREATE TABLE IF NOT EXISTS corrections (
+  CREATE INDEX ai_results_orig ON ai_results(original_id, created_at);
+  CREATE TABLE corrections (
     id TEXT PRIMARY KEY,
     card_id TEXT NOT NULL,
     field TEXT NOT NULL,
     value TEXT,
     created_at TEXT NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS corrections_card ON corrections(card_id, created_at);
-  CREATE TABLE IF NOT EXISTS enrichments (
+  CREATE INDEX corrections_card ON corrections(card_id, created_at);
+  CREATE TABLE enrichments (
     card_id TEXT NOT NULL,
     field TEXT NOT NULL,
     value TEXT,
@@ -69,7 +85,7 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL,
     PRIMARY KEY (card_id, field)
   );
-  CREATE TABLE IF NOT EXISTS reminders (
+  CREATE TABLE reminders (
     id TEXT PRIMARY KEY,
     card_id TEXT NOT NULL,
     fire_at TEXT NOT NULL,
@@ -77,25 +93,23 @@ const MIGRATIONS: string[] = [
     auto INTEGER NOT NULL DEFAULT 1,
     done INTEGER NOT NULL DEFAULT 0
   );
-  CREATE INDEX IF NOT EXISTS reminders_card ON reminders(card_id);
-  CREATE TABLE IF NOT EXISTS entities_cache (
+  CREATE INDEX reminders_card ON reminders(card_id);
+  CREATE TABLE entities_cache (
     ref TEXT PRIMARY KEY,
     payload TEXT,
     fetched_at TEXT NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS logs (
+  CREATE TABLE logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     level TEXT NOT NULL,
     message TEXT NOT NULL,
     details TEXT,
     created_at TEXT NOT NULL
   );
-  CREATE VIRTUAL TABLE IF NOT EXISTS cards_fts USING fts5(
+  CREATE VIRTUAL TABLE cards_fts USING fts5(
     card_id UNINDEXED, content, tokenize = 'unicode61 remove_diacritics 2'
   );
-  `,
-  `
-  CREATE TABLE IF NOT EXISTS card_types (
+  CREATE TABLE card_types (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
     plural TEXT NOT NULL,
@@ -107,16 +121,7 @@ const MIGRATIONS: string[] = [
     builtin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   );
-  ALTER TABLE cards ADD COLUMN slot INTEGER NOT NULL DEFAULT 0;
-  ALTER TABLE ai_results ADD COLUMN original_id TEXT;
-  UPDATE ai_results SET original_id = (SELECT original_id FROM cards WHERE cards.id = ai_results.card_id);
-  CREATE INDEX IF NOT EXISTS ai_results_orig ON ai_results(original_id, created_at);
-  CREATE INDEX IF NOT EXISTS cards_orig ON cards(original_id, slot);
-  ALTER TABLE originals ADD COLUMN lat REAL;
-  ALTER TABLE originals ADD COLUMN lon REAL;
-  `,
-  `
-  CREATE TABLE IF NOT EXISTS chat (
+  CREATE TABLE chat (
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
     text TEXT,
@@ -130,12 +135,11 @@ const MIGRATIONS: string[] = [
     action TEXT,
     action_result TEXT,
     error TEXT,
-    context TEXT
+    context TEXT,
+    reply_to TEXT
   );
-  CREATE INDEX IF NOT EXISTS chat_time ON chat(created_at);
-  `,
-  `
-  CREATE TABLE IF NOT EXISTS fields (
+  CREATE INDEX chat_time ON chat(created_at);
+  CREATE TABLE fields (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
     dtype TEXT NOT NULL,
@@ -147,26 +151,44 @@ const MIGRATIONS: string[] = [
     builtin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   );
-  ALTER TABLE cards ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
-  ALTER TABLE cards ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
-  ALTER TABLE cards ADD COLUMN expires_at TEXT;
-  ALTER TABLE cards ADD COLUMN types TEXT;
-  UPDATE cards SET types = json_array(type) WHERE type IS NOT NULL;
-  `,
-  `
-  ALTER TABLE chat ADD COLUMN reply_to TEXT;
-  `,
-];
+  -- Что уже лежит в папке Kept: ключ (card:<id>, save:<id>, chat:2026-12, settings:fields…) → подпись, имя и адрес файла
+  CREATE TABLE vault_state (
+    key TEXT PRIMARY KEY,
+    sig TEXT,
+    name TEXT,
+    uri TEXT,
+    mtime REAL
+  );
+  CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+`;
+
+/** Старые сборки: внутренние папки со старыми файлами больше не нужны. */
+function dropOldFiles() {
+  try {
+    for (const name of ['originals', 'card-photos']) {
+      const d = new Directory(Paths.document, name);
+      if (d.exists) d.delete();
+    }
+  } catch {}
+}
 
 export function db(): SQLite.SQLiteDatabase {
   if (_db) return _db;
   const d = SQLite.openDatabaseSync('kept.db');
   d.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = OFF;');
   const row = d.getFirstSync<{ user_version: number }>('PRAGMA user_version');
-  let v = row?.user_version ?? 0;
-  while (v < MIGRATIONS.length) {
-    d.execSync(`BEGIN; ${MIGRATIONS[v]}; PRAGMA user_version = ${v + 1}; COMMIT;`);
-    v++;
+  if ((row?.user_version ?? 0) !== SCHEMA_VERSION) {
+    // Старая или пустая база: начинаем с чистого листа
+    const tables = d.getAllSync<{ name: string; type: string }>(
+      "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'cards_fts_%'",
+    );
+    for (const t of tables) d.execSync(`DROP ${t.type === 'view' ? 'VIEW' : 'TABLE'} IF EXISTS "${t.name}"`);
+    d.execSync(`BEGIN; ${SCHEMA}; PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
+    if ((row?.user_version ?? 0) > 0) dropOldFiles();
+    freshDb = true;
   }
   _db = d;
   return d;
@@ -187,7 +209,7 @@ export function notifyChange() {
         l();
       } catch {}
     });
-  }, 30);
+  }, 80);
 }
 
 export function onChange(l: Listener): () => void {
@@ -196,3 +218,12 @@ export function onChange(l: Listener): () => void {
 }
 
 export const nowIso = () => new Date().toISOString();
+
+export function getMeta(key: string): string | null {
+  return db().getFirstSync<{ value: string }>('SELECT value FROM meta WHERE key = ?', key)?.value ?? null;
+}
+
+export function setMeta(key: string, value: string | null) {
+  if (value === null) db().runSync('DELETE FROM meta WHERE key = ?', key);
+  else db().runSync('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)', key, value);
+}

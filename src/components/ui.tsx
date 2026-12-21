@@ -45,7 +45,7 @@ export function IconButton({ label, icon, onPress, size = 22, color }: { label?:
   const c = useColors();
   const name = icon ?? (label ? LABEL_ICON[label] : undefined);
   return (
-    <Pressable onPress={onPress} hitSlop={10} style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: c.surface }]}>
+    <Pressable onPress={onPress} hitSlop={10} accessibilityLabel={name ?? label} style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: c.surface }]}>
       {name ? <Icon name={name} size={size} color={color ?? c.text} /> : <Text style={{ fontSize: size, color: color ?? c.text }}>{label}</Text>}
     </Pressable>
   );

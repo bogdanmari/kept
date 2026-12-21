@@ -6,7 +6,12 @@ import { Text, TextInput } from '../components/Text';
 import { Icon, type IconName } from '../components/Icon';
 import { Header, IconButton } from '../components/ui';
 import { errorMessage, log } from '../db/log';
-import { openKeptFolder, savedFolder } from '../folder';
+import { Alert } from 'react-native';
+import { openKeptFolder, pickFolder, savedFolder } from '../folder';
+import { VaultIssues } from '../components/VaultIssues';
+import { useVaultProgress } from '../vault/issues';
+import { rebuildFromFolder, vaultBusy } from '../vault/sync';
+import { generateTestData } from '../dev';
 import { useNav } from '../nav';
 import { processQueue } from '../pipeline';
 import { checkApiKey, DEFAULT_MODEL, hasBuiltInKey, loadSettings, MODEL_OPTIONS, notificationsOn, saveSettings, setNotificationsOn } from '../settings';
@@ -45,10 +50,10 @@ function Seg<T extends string>({ items, value, onChange }: { items: [T, string][
   );
 }
 
-function Line({ icon, title, sub, right, onPress }: { icon: IconName; title: string; sub?: string; right?: ReactNode; onPress?: () => void }) {
+function Line({ icon, title, sub, right, onPress, onLongPress }: { icon: IconName; title: string; sub?: string; right?: ReactNode; onPress?: () => void; onLongPress?: () => void }) {
   const c = useColors();
   return (
-    <Pressable disabled={!onPress} onPress={onPress} style={({ pressed }) => [styles.line, { borderBottomColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+    <Pressable disabled={!onPress && !onLongPress} onPress={onPress} onLongPress={onLongPress} delayLongPress={1200} style={({ pressed }) => [styles.line, { borderBottomColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
       <Icon name={icon} size={20} color={c.text} />
       <View style={{ flex: 1 }}>
         <Text style={{ color: c.text, fontSize: 16, fontWeight: '600' }}>{title}</Text>
@@ -79,6 +84,8 @@ export function SettingsScreen() {
   const [checking, setChecking] = useState(false);
   const [notify, setNotify] = useState(notificationsOn());
   const [folderBusy, setFolderBusy] = useState(false);
+  const progress = useVaultProgress();
+  const [, bump] = useState(0);
 
   useEffect(() => {
     void loadSettings().then((s) => {
@@ -168,22 +175,46 @@ export function SettingsScreen() {
         <Section title="Данные">
           <Line
             icon="project"
-            title={folderBusy ? 'Обновляю папку…' : 'Открыть папку приложения'}
-            sub={savedFolder() ? 'Документы/Kept: оригиналы и карточки, обновляется сама' : 'Нужно один раз разрешить доступ к «Документам»'}
+            title={savedFolder() ? 'Открыть папку Kept' : 'Подключить папку Kept'}
+            sub={savedFolder() ? 'Документы/Kept: сохранения, карточки, чат и настройки. Обновляется сама.' : 'Сейчас всё лежит внутри приложения. Разреши «Документы», чтобы файлы были на виду и пережили переустановку.'}
             onPress={async () => {
               if (folderBusy) return;
               setFolderBusy(true);
               try {
-                const r = await openKeptFolder();
-                if (r.added) toast({ text: `В папку добавлено файлов: ${r.added}` });
+                if (savedFolder()) await openKeptFolder();
+                else await pickFolder();
               } catch (e) {
                 log('error', 'Папка Kept не открылась', e);
                 toast({ text: `Не получилось: ${errorMessage(e)}` });
               } finally {
                 setFolderBusy(false);
+                bump((n) => n + 1);
               }
             }}
           />
+          <Line
+            icon="refresh"
+            title={progress ? `${progress.text}${progress.total ? ` ${progress.done} из ${progress.total}` : ''}` : 'Собрать заново из папки'}
+            sub="Если правил файлы в папке руками или переставил приложение"
+            onPress={() => {
+              if (vaultBusy()) return;
+              Alert.alert('Собрать заново из папки?', 'Kept перечитает все файлы папки. То, что в приложении, заменится тем, что лежит в папке.', [
+                { text: 'Отмена', style: 'cancel' },
+                {
+                  text: 'Собрать',
+                  onPress: async () => {
+                    try {
+                      const r = await rebuildFromFolder();
+                      toast({ text: `Готово: карточек ${r.cards}${r.broken ? `, повреждённых файлов ${r.broken}` : ''}` });
+                    } catch (e) {
+                      toast({ text: `Не получилось: ${errorMessage(e)}` });
+                    }
+                  },
+                },
+              ]);
+            }}
+          />
+          <VaultIssues />
         </Section>
 
         <Section title="Уведомления">
@@ -205,7 +236,17 @@ export function SettingsScreen() {
         <Section title="О приложении">
           <Line icon="question" title="Помощь" sub="Как устроен Kept и где взять ключ" onPress={() => nav.push({ name: 'help' })} />
           <Line icon="journal" title="Журнал ошибок" sub="Если что-то сломалось" onPress={() => nav.push({ name: 'journal' })} />
-          <Line icon="spark" title="Версия" sub={`Kept · сборка ${extra.buildNumber ?? '?'}${extra.commit ? ` · ${extra.commit}` : ''}`} />
+          <Line
+            icon="spark"
+            title="Версия"
+            sub={`Kept · сборка ${extra.buildNumber ?? '?'}${extra.commit ? ` · ${extra.commit}` : ''}`}
+            onLongPress={() =>
+              Alert.alert('Тестовые данные', 'Добавить 300 тестовых карточек? Это для проверки скорости.', [
+                { text: 'Отмена', style: 'cancel' },
+                { text: 'Добавить', onPress: () => void generateTestData(300).then((n) => toast({ text: `Добавлено ${n} тестовых карточек` })) },
+              ])
+            }
+          />
         </Section>
       </ScrollView>
     </View>

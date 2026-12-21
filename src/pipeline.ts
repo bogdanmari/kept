@@ -1,4 +1,3 @@
-import { syncFolderSoon } from './folder';
 import { File } from 'expo-file-system';
 import * as Network from 'expo-network';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -327,8 +326,8 @@ export async function enrich(cardId: string, o?: Original | null) {
   if (!c) return;
   const orig = o ?? getOriginal(c.original_id);
   const near = orig?.lat != null && orig?.lon != null ? { lat: orig.lat, lon: orig.lon } : null;
-  // Что это за объект, говорит ИИ (entity_kind); у старых карточек смотрим на категорию
-  const kind = typeof c.props.entity_kind === 'string' ? c.props.entity_kind : c.type === 'film' ? 'film' : c.type === 'book' ? (c.props.book_kind === 'article' ? 'article' : 'book') : c.type === 'place' ? 'place' : null;
+  // Что это за объект, говорит ИИ (entity_kind)
+  const kind = typeof c.props.entity_kind === 'string' ? c.props.entity_kind : null;
   const wantsPlace = getType(c.type).hasPlace || !!c.place_name || !!c.address || kind === 'place';
   if (wantsPlace && (c.lat === null || c.lon === null)) {
     const q = [c.place_name ?? (getType(c.type).hasPlace ? c.title : null), c.address, c.props.city].filter(Boolean).join(', ');
@@ -347,7 +346,7 @@ export async function enrich(cardId: string, o?: Original | null) {
     }
   }
   if (kind === 'film' || kind === 'series') {
-    const series = kind === 'series' || ['series', 'Сериал'].includes(String(c.props.film_kind));
+    const series = kind === 'series';
     const q = c.props.search_query || `${c.title} ${series ? 'сериал' : 'фильм'} ${c.props.year ?? ''}`;
     const w = await wikiLookup(q);
     if (w) {
@@ -420,7 +419,6 @@ export async function processQueue(): Promise<void> {
     }
   } finally {
     running = false;
-    syncFolderSoon();
   }
 }
 

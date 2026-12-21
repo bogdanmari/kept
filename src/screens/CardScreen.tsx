@@ -31,13 +31,13 @@ import { formatDateTime, toLocalDate } from '../lib/dates';
 import { openRoute } from '../lib/route';
 import { useNav } from '../nav';
 import { setOpenCard } from '../notify';
-import { getOriginal } from '../originals';
-import { enrich } from '../pipeline';
+import { getOriginal, saveCapture } from '../originals';
+import { enrich, processQueue } from '../pipeline';
 import { remindersFor, removeReminder, syncAutoReminders } from '../reminders';
 import { typeMeta, useColors } from '../theme';
 import { useToast } from '../toast';
 import { addTypeField, allTypes, deleteType, moveTypeField, removeTypeField, typeFields } from '../types';
-import { allTags } from '../cards';
+import { allTags, deleteCard } from '../cards';
 
 function AudioOriginal({ uri, label }: { uri: string; label: string }) {
   const c = useColors();
@@ -261,6 +261,39 @@ function DraggableFields({ keys, render, onMove }: { keys: string[]; render: (ke
 
 // ——— Экран ———
 
+/** Файл карточки в папке Kept повреждён: показать как текст, удалить или отдать ИИ починить. */
+function BrokenFile({ raw, reason, name, onDelete, onRepair }: { raw: string; reason: string; name: string; onDelete: () => void; onRepair: () => void }) {
+  const c = useColors();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={[styles.banner, { backgroundColor: c.surface }]}>
+      <Text style={{ color: c.danger, fontWeight: '700' }}>Файл повреждён</Text>
+      <Text style={{ color: c.textDim, fontSize: 13, marginTop: 4 }}>
+        {name ? `Cards/${name}: ` : ''}
+        {reason || 'Kept не смог прочитать файл карточки.'}
+      </Text>
+      {open ? (
+        <ScrollView style={{ maxHeight: 320, marginTop: 10, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 10 }} nestedScrollEnabled>
+          <Text selectable style={{ color: c.text, fontSize: 12, fontFamily: 'monospace' }}>
+            {raw || '(файл пустой)'}
+          </Text>
+        </ScrollView>
+      ) : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+        <Pressable onPress={() => setOpen((v) => !v)} style={[styles.smallBtn, { borderWidth: 1, borderColor: c.border }]}>
+          <Text style={{ color: c.text, fontWeight: '700' }}>{open ? 'Скрыть текст' : 'Открыть как текст'}</Text>
+        </Pressable>
+        <Pressable onPress={onRepair} disabled={!raw.trim()} style={[styles.smallBtn, { backgroundColor: c.text, opacity: raw.trim() ? 1 : 0.4 }]}>
+          <Text style={{ color: c.bg, fontWeight: '700' }}>Починить ИИ</Text>
+        </Pressable>
+        <Pressable onPress={onDelete} style={[styles.smallBtn, { borderWidth: 1, borderColor: c.danger }]}>
+          <Text style={{ color: c.danger, fontWeight: '700' }}>Удалить</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function CardScreen({ id, embedded, onClose, draft }: { id: string; embedded?: boolean; onClose?: () => void; draft?: boolean }) {
   const c = useColors();
   const nav = useNav();
@@ -463,7 +496,34 @@ export function CardScreen({ id, embedded, onClose, draft }: { id: string; embed
           <Text style={{ color: c.text }}>Kept разбирает запись…{card.error ? `\nПоследняя ошибка: ${card.error}` : ''}</Text>
         </View>
       ) : null}
-      {card.state === 'error' ? (
+      {typeof card.props.broken_file === 'string' ? (
+        <BrokenFile
+          raw={card.props.broken_file}
+          reason={String(card.props.broken_reason ?? '')}
+          name={String(card.props.broken_name ?? '')}
+          onDelete={() =>
+            Alert.alert('Удалить карточку?', 'Файл карточки тоже удалится из папки Kept.', [
+              { text: 'Отмена', style: 'cancel' },
+              {
+                text: 'Удалить',
+                style: 'destructive',
+                onPress: () => {
+                  deleteCard(card.id);
+                  close();
+                },
+              },
+            ])
+          }
+          onRepair={() => {
+            // ИИ разберёт текст файла как новое сохранение, битая карточка уходит
+            saveCapture({ text: String(card.props.broken_file), sourceApp: 'repair' });
+            deleteCard(card.id);
+            void processQueue();
+            toast({ text: 'ИИ разбирает файл заново' });
+            close();
+          }}
+        />
+      ) : card.state === 'error' ? (
         <View style={[styles.banner, { backgroundColor: c.surface }]}>
           <Text style={{ color: c.danger, marginBottom: 8 }}>{card.error}</Text>
           <Pressable onPress={() => nav.push({ name: 'chat', context: { ...chatCtx, hint: 'Что не так с карточкой?' } })} style={[styles.smallBtn, { backgroundColor: c.text, alignSelf: 'flex-start' }]}>

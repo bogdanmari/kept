@@ -102,3 +102,15 @@ export async function removeReminder(id: string) {
 export async function cancelAllFor(cardId: string) {
   for (const r of remindersFor(cardId)) await cancel(r);
 }
+
+/** Напоминание из файла карточки (пересборка из папки): будущее ставим, прошедшее просто запоминаем. */
+export async function restoreReminder(cardId: string, at: Date, auto: boolean, done: boolean) {
+  if (!done && at.getTime() > Date.now() + 30_000) {
+    await schedule(cardId, at, auto);
+    return;
+  }
+  db().runSync(
+    'INSERT INTO reminders(id, card_id, fire_at, notification_id, auto, done) VALUES (?,?,?,?,?,?)',
+    ulid(), cardId, at.toISOString(), null, auto ? 1 : 0, done ? 1 : 0,
+  );
+}

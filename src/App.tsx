@@ -2,11 +2,14 @@ import * as Notifications from 'expo-notifications';
 import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef } from 'react';
-import { folderAsked, setFolderAsked, setupFolder } from './folder';
+import { folderAsked, pickFolder, setFolderAsked } from './folder';
+import { startMirror } from './vault/mirror';
+import { ensureInternal, folderCardCount, rebuildFromFolder, scanFolder } from './vault/sync';
+import { Target } from './vault/target';
 import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { db } from './db';
+import { db, freshDb } from './db';
 import { extractUrl } from './originals';
 import { log } from './db/log';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -136,16 +139,27 @@ function askFolderOnce() {
     'Kept положит оригиналы и карточки в папку «Документы/Kept»: её видно в файлах телефона, и она останется, даже если удалить приложение. Сейчас откроется выбор папки: просто нажми «Использовать эту папку».',
     [
       { text: 'Позже', style: 'cancel', onPress: () => void setFolderAsked() },
-      { text: 'Разрешить', onPress: () => void setupFolder().catch((e) => log('warn', 'Папка Kept не подключена', e)) },
+      { text: 'Разрешить', onPress: () => void pickFolder() },
     ],
   );
+}
+
+/** Папка Kept при запуске: новая база собирается из папки, иначе подхватываем правки, сделанные в файлах. */
+async function startVault() {
+  ensureInternal();
+  try {
+    if (freshDb && folderCardCount(Target.current()) > 0) await rebuildFromFolder();
+    else await scanFolder(true);
+  } catch (e) {
+    log('warn', 'Папка Kept не прочиталась при запуске', e);
+  }
 }
 
 export default function App() {
   useEffect(() => {
     try {
       db();
-      seedFields();
+      if (freshDb) seedFields();
       log('info', 'Приложение запущено');
     } catch (e) {
       console.warn('DB init failed', e);
@@ -154,6 +168,8 @@ export default function App() {
       .then(initReadyChannel)
       .catch((e) => log('error', 'Уведомления не настроились', e));
     void processQueue();
+    const stopMirror = startMirror();
+    void startVault();
     const unwatch = watchNetwork();
     // Геолокация: разрешение спрашиваем один раз при первом запуске
     // Разрешения спрашиваем по очереди: сначала уведомления, потом геолокация
@@ -165,11 +181,15 @@ export default function App() {
         .then(() => askFolderOnce());
     }, 1200);
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void processQueue();
+      if (s === 'active') {
+        void processQueue();
+        void scanFolder();
+      }
     });
     const timer = setInterval(() => void processQueue(), 30_000);
     return () => {
       sub.remove();
+      stopMirror();
       unwatch();
       clearInterval(timer);
     };

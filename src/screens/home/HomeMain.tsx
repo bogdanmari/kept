@@ -9,6 +9,7 @@ import { Chip, Empty, IconButton, Logo, SectionTitle } from '../../components/ui
 import { useLive } from '../../hooks';
 import { useNav } from '../../nav';
 import { sendChat } from '../../chat';
+import { VaultIssues } from '../../components/VaultIssues';
 import { useColors } from '../../theme';
 import { allTypes } from '../../types';
 import { VIEWS } from '../../views/configs';
@@ -111,6 +112,9 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
           <IconButton icon="search" size={19} onPress={() => onSearch(true)} />
           <IconButton icon="gear" size={20} onPress={() => nav.push({ name: 'settings' })} />
         </View>
+      </View>
+      <View style={{ paddingHorizontal: 16 }}>
+        <VaultIssues compact />
       </View>
 
       {types.length || spaceCount.favorite ? (

@@ -1,7 +1,9 @@
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
 import { db, notifyChange, nowIso } from './db';
 import { ulid } from './lib/ids';
 import { log } from './db/log';
+import { monthName, stampName, withSuffix } from './vault/format';
+import { internalRoot } from './vault/target';
 
 export type OriginalKind = 'link' | 'text' | 'photo' | 'audio';
 
@@ -19,6 +21,7 @@ export type Original = {
   captured_at: string;
   lat: number | null;
   lon: number | null;
+  dir: string | null;
 };
 
 export type SharedFile = { path: string; mimeType?: string | null; fileName?: string | null };
@@ -42,17 +45,20 @@ export function extractUrl(text: string | null | undefined): string | null {
   return m ? m[0].replace(/[).,;!?]+$/, '') : null;
 }
 
-function originalsRoot(): Directory {
-  const dir = new Directory(Paths.document, 'originals');
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  return dir;
-}
-
-function dirFor(id: string): Directory {
-  const d = new Date();
-  const dir = new Directory(originalsRoot(), String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), id);
-  dir.create({ intermediates: true, idempotent: true });
-  return dir;
+/** Папка сохранения внутри Kept: Saves/2026-12/«2026-12-21 10-15-03» (при совпадении « (1)»). */
+function newSaveDir(iso: string): { dir: Directory; rel: string } {
+  const month = monthName(iso);
+  const parent = new Directory(internalRoot(), 'Saves', month);
+  parent.create({ intermediates: true, idempotent: true });
+  const base = stampName(iso);
+  for (let i = 0; ; i++) {
+    const name = withSuffix(base, i);
+    const d = new Directory(parent, name);
+    if (!d.exists) {
+      d.create({ intermediates: true, idempotent: true });
+      return { dir: d, rel: `Saves/${month}/${name}` };
+    }
+  }
 }
 
 function extFrom(name: string | null | undefined, mime: string | null | undefined): string {
@@ -91,7 +97,7 @@ export function saveCapture(input: CaptureInput): string[] {
   const note = input.note?.trim() || null;
 
   const files = input.files ?? [];
-  const toProcess: { id: string; dir: Directory; file?: SharedFile; kind: OriginalKind }[] = [];
+  const toProcess: { id: string; dir: Directory; rel: string; file?: SharedFile; kind: OriginalKind }[] = [];
 
   for (const f of files) {
     const mime = guessMime(f.fileName || f.path, f.mimeType);
@@ -101,7 +107,7 @@ export function saveCapture(input: CaptureInput): string[] {
       continue;
     }
     const id = ulid();
-    toProcess.push({ id, dir: dirFor(id), file: f, kind });
+    toProcess.push({ id, ...newSaveDir(now), file: f, kind });
   }
 
   let text = input.text?.trim() || null;
@@ -114,7 +120,7 @@ export function saveCapture(input: CaptureInput): string[] {
 
   if (toProcess.length === 0) {
     const id = ulid();
-    toProcess.push({ id, dir: dirFor(id), kind: url ? 'link' : 'text' });
+    toProcess.push({ id, ...newSaveDir(now), kind: url ? 'link' : 'text' });
   }
 
   const cardIds: string[] = [];
@@ -125,7 +131,7 @@ export function saveCapture(input: CaptureInput): string[] {
     if (p.file) {
       mime = guessMime(p.file.fileName || p.file.path, p.file.mimeType);
       try {
-        filePath = copyInto(p.dir, p.file.path, `original.${extFrom(p.file.fileName || p.file.path, mime)}`);
+        filePath = copyInto(p.dir, p.file.path, `${p.kind === 'photo' ? 'photo' : 'voice'}.${extFrom(p.file.fileName || p.file.path, mime)}`);
       } catch (e) {
         log('error', 'Не удалось скопировать файл оригинала', e);
         continue;
@@ -139,29 +145,12 @@ export function saveCapture(input: CaptureInput): string[] {
         log('error', 'Не удалось сохранить голосовую фразу', e);
       }
     }
-    const source = {
-      id: p.id,
-      kind: p.kind,
-      text: p.file ? null : text,
-      url: p.file ? null : url,
-      note,
-      source_app: input.sourceApp ?? null,
-      meta: input.meta ?? null,
-      captured_at: now,
-      file: filePath,
-      note_audio: noteAudio,
-      location: input.coords ?? null,
-    };
-    try {
-      new File(p.dir, 'source.json').writeSync(JSON.stringify(source, null, 2));
-    } catch (e) {
-      log('warn', 'Не удалось записать source.json', e);
-    }
+    const source = { text: p.file ? null : text, url: p.file ? null : url, source_app: input.sourceApp ?? null };
     d.runSync(
-      `INSERT INTO originals(id, kind, file_path, mime, text, url, note, note_audio_path, source_app, meta, captured_at, lat, lon)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO originals(id, kind, file_path, mime, text, url, note, note_audio_path, source_app, meta, captured_at, lat, lon, dir)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       p.id, p.kind, filePath, mime, source.text, source.url, note, noteAudio, source.source_app,
-      input.meta ? JSON.stringify(input.meta) : null, now, input.coords?.lat ?? null, input.coords?.lon ?? null,
+      input.meta ? JSON.stringify(input.meta) : null, now, input.coords?.lat ?? null, input.coords?.lon ?? null, p.rel,
     );
     const cardId = ulid();
     const title = (source.text || source.url || note || (p.kind === 'photo' ? 'Фото' : p.kind === 'audio' ? 'Голосовое' : 'Запись')).slice(0, 120);
@@ -178,4 +167,22 @@ export function saveCapture(input: CaptureInput): string[] {
 
 export function getOriginal(id: string): Original | null {
   return db().getFirstSync<Original>('SELECT * FROM originals WHERE id = ?', id);
+}
+
+/** Папка сохранения (создаётся, если её ещё нет, например у карточки «вручную»). Папка Kept потом допишет её заново. */
+export function saveDirOf(originalId: string): Directory {
+  const o = getOriginal(originalId);
+  if (o?.dir) {
+    const d = new Directory(internalRoot(), ...o.dir.split('/'));
+    d.create({ intermediates: true, idempotent: true });
+    return d;
+  }
+  const { dir, rel } = newSaveDir(o?.captured_at ?? nowIso());
+  db().runSync('UPDATE originals SET dir = ? WHERE id = ?', rel, originalId);
+  return dir;
+}
+
+/** Сохранение изменилось (добавили фото карточки): папка Kept перепишет его. */
+export function touchSave(originalId: string) {
+  db().runSync("UPDATE vault_state SET sig = 'dirty' WHERE key = ?", `save:${originalId}`);
 }

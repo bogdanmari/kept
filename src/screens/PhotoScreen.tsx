@@ -1,4 +1,5 @@
-import { Directory, File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
+import { saveDirOf, touchSave } from '../originals';
 import * as ImagePicker from 'expo-image-picker';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../components/Text';
@@ -11,13 +12,15 @@ import { useLive } from '../hooks';
 import { useNav } from '../nav';
 import { useToast } from '../toast';
 
-/** Своё фото карточки хранится отдельно от оригиналов: оригинал не трогаем, в карточку пишется правка. */
+/** Своё фото карточки кладётся рядом с оригиналом в папку сохранения: оригинал не трогаем, в карточку пишется правка. */
 function storePhoto(cardId: string, src: string): string {
-  const dir = new Directory(Paths.document, 'card-photos');
-  dir.create({ intermediates: true, idempotent: true });
+  const card = getCard(cardId);
+  if (!card) throw new Error('Карточка не найдена');
+  const dir = saveDirOf(card.original_id);
   const ext = (/\.([a-z0-9]{2,5})(\?|$)/i.exec(src)?.[1] ?? 'jpg').toLowerCase();
-  const target = new File(dir, `${cardId}-${Date.now()}.${ext}`);
+  const target = new File(dir, `cover-${Date.now()}.${ext}`);
   new File(src).copySync(target);
+  touchSave(card.original_id);
   return target.uri;
 }
 

@@ -89,8 +89,6 @@ const STARTER: FieldDef[] = [
   { id: 'film_kind', label: 'Фильм или сериал', dtype: 'one_of', synonyms: ['фильм или сериал'], options: ['Фильм', 'Сериал', 'Мультфильм', 'Документальный'] },
   { id: 'book_kind', label: 'Книга или статья', dtype: 'one_of', synonyms: ['книга или статья'], options: ['Книга', 'Статья', 'Аудиокнига', 'Комикс'] },
   { id: 'where_to_watch', label: 'Где смотреть', dtype: 'many_of', synonyms: ['где смотреть', 'кинопоиск', 'netflix', 'платформа'] },
-  { id: 'source_site', label: 'Сайт', dtype: 'string', synonyms: ['источник', 'издание'] },
-  { id: 'note_text', label: 'Текст', dtype: 'text', synonyms: ['текст', 'заметка', 'мысль'] },
   { id: 'pages', label: 'Страниц', dtype: 'number', synonyms: ['страниц', 'объём'], unit: 'стр.' },
   { id: 'shop', label: 'Магазин', dtype: 'string', synonyms: ['магазин', 'где купить', 'маркетплейс'] },
   { id: 'brand', label: 'Бренд', dtype: 'string', synonyms: ['бренд', 'марка', 'производитель'] },
@@ -320,7 +318,6 @@ export function parsePeriod(raw: unknown): Period | null {
   return from || to ? { from, to } : null;
 }
 
-const LEGACY_OPTIONS: Record<string, string> = { film: 'Фильм', series: 'Сериал', book: 'Книга', article: 'Статья' };
 
 /** Приводит значение к нормальному виду хранения для типа данных. null = пусто. */
 export function parseValue(dtype: DataType, raw: unknown): unknown {
@@ -357,7 +354,7 @@ export function parseValue(dtype: DataType, raw: unknown): unknown {
     }
     case 'one_of': {
       const s = String(raw).trim();
-      return LEGACY_OPTIONS[s] ?? (s || null);
+      return s || null;
     }
     default: {
       const s = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : Array.isArray(raw) ? raw.join(', ') : JSON.stringify(raw);
@@ -515,4 +512,8 @@ export function valueText(f: Pick<FieldDef, 'dtype' | 'display' | 'unit'>, v: un
     default:
       return typeof v === 'string' ? v : String(v);
   }
+}
+
+export function invalidateFields() {
+  cache = null;
 }

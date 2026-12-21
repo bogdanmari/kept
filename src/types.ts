@@ -2,9 +2,8 @@
 import { db, notifyChange, nowIso } from './db';
 import { DATA_TYPE_IDS, ensureField, getField, type DataType, type FieldDef } from './fields';
 
-export type FieldKind = 'text' | 'longtext' | 'number' | 'enum';
-/** Поле категории = ссылка на поле словаря (key = id поля). kind/options остались от старых сборок. */
-export type TypeField = { key: string; label: string; kind: FieldKind; options?: { value: string; label: string }[]; dtype?: DataType };
+/** Поле категории = ссылка на поле словаря (key = id поля) и его подпись в этой категории. */
+export type TypeField = { key: string; label: string };
 export type ResolvedField = FieldDef & { key: string };
 
 export type CardTypeDef = {
@@ -22,35 +21,8 @@ export type CardTypeDef = {
 /** Базовая «Карточка»: поля, которые есть у всех типов. Лежат в отдельных колонках. */
 export const BASE_FIELDS = ['title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'props.city', 'lat', 'lon', 'tags', 'props.image'];
 
-const BUILTIN: CardTypeDef[] = [
-  {
-    id: 'place', label: 'Место', plural: 'Места', icon: '📍', color: '#D9643A', parent: 'card', hasPlace: true, builtin: true,
-    fields: [{ key: 'category', label: 'Категория', kind: 'text' }],
-  },
-  {
-    id: 'film', label: 'Фильм/сериал', plural: 'Фильмы', icon: '🎬', color: '#6C4BD1', parent: 'card', hasPlace: false, builtin: true,
-    fields: [
-      { key: 'year', label: 'Год', kind: 'number' },
-      { key: 'film_kind', label: 'Вид', kind: 'enum', options: [{ value: 'film', label: 'Фильм' }, { value: 'series', label: 'Сериал' }] },
-    ],
-  },
-  {
-    id: 'book', label: 'Книга/статья', plural: 'Книги и статьи', icon: '📖', color: '#2F7FB8', parent: 'card', hasPlace: false, builtin: true,
-    fields: [
-      { key: 'author', label: 'Автор', kind: 'text' },
-      { key: 'book_kind', label: 'Вид', kind: 'enum', options: [{ value: 'book', label: 'Книга' }, { value: 'article', label: 'Статья' }] },
-      { key: 'source_site', label: 'Сайт', kind: 'text' },
-    ],
-  },
-  {
-    id: 'event', label: 'Событие', plural: 'События', icon: '🎟️', color: '#C23B6B', parent: 'card', hasPlace: true, builtin: true,
-    fields: [{ key: 'price', label: 'Цена', kind: 'text' }],
-  },
-  {
-    id: 'note', label: 'Заметка', plural: 'Заметки', icon: '📝', color: '#5E7A5A', parent: 'card', hasPlace: false, builtin: true,
-    fields: [{ key: 'note_text', label: 'Текст', kind: 'longtext' }],
-  },
-];
+/** Запасная категория, если ИИ не назвал свою. Стартовых категорий нет: ИИ заводит их под каждого человека. */
+const NOTE: CardTypeDef = { id: 'note', label: 'Заметка', plural: 'Заметки', icon: 'note', color: '#5E7A5A', parent: 'card', fields: [], hasPlace: false, builtin: false };
 
 const PALETTE = ['#B8860B', '#2E8B8B', '#8B4C9E', '#3D7A3D', '#A0522D', '#4169A8', '#B03A5B', '#6B6B2E'];
 
@@ -58,29 +30,15 @@ type Row = { id: string; label: string; plural: string; icon: string; color: str
 
 let cache: CardTypeDef[] | null = null;
 
-/** Стартовых категорий больше нет: ИИ заводит их сам под каждого человека. Остаётся только запасная «Заметка». */
 export function ensureNoteType(): string {
   if (!typeExists('note')) {
-    const t = BUILTIN[4];
     db().runSync(
       `INSERT OR IGNORE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)`,
-      t.id, t.label, t.plural, 'note', '#5E7A5A', 'card', JSON.stringify(t.fields), 0, nowIso(),
+      NOTE.id, NOTE.label, NOTE.plural, NOTE.icon, NOTE.color, 'card', '[]', 0, nowIso(),
     );
     cache = null;
   }
   return 'note';
-}
-
-/** Старые стартовые категории (только для старых сборок, новым людям не создаются). */
-export function legacySeedTypes() {
-  const d = db();
-  for (const t of BUILTIN) {
-    d.runSync(
-      `INSERT OR IGNORE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)`,
-      t.id, t.label, t.plural, t.icon, t.color, t.parent, JSON.stringify(t.fields), t.hasPlace ? 1 : 0, nowIso(),
-    );
-  }
-  cache = null;
 }
 
 export function allTypes(): CardTypeDef[] {
@@ -90,19 +48,20 @@ export function allTypes(): CardTypeDef[] {
     cache = rows.map((r) => {
       let fields: TypeField[] = [];
       try {
-        fields = JSON.parse(r.fields);
+        const v = JSON.parse(r.fields);
+        if (Array.isArray(v)) fields = v.filter((f) => f && typeof f.key === 'string').map((f) => ({ key: f.key, label: typeof f.label === 'string' ? f.label : f.key }));
       } catch {}
       return { id: r.id, label: r.label, plural: r.plural, icon: r.icon, color: r.color, parent: r.parent, fields, hasPlace: !!r.has_place, builtin: !!r.builtin };
     });
   } catch {
-    cache = BUILTIN;
+    cache = [NOTE];
   }
   return cache;
 }
 
 export function getType(id: string | null | undefined): CardTypeDef {
   const all = allTypes();
-  return all.find((t) => t.id === id) ?? all.find((t) => t.id === 'note') ?? BUILTIN[4];
+  return all.find((t) => t.id === id) ?? all.find((t) => t.id === 'note') ?? NOTE;
 }
 
 export function typeExists(id: string) {
@@ -116,7 +75,7 @@ export function slugify(s: string): string {
 }
 
 /** Новый тип, который предложил ИИ (или человек). Возвращает id. */
-type NewField = { id?: string; key?: string; label?: string; kind?: string; dtype?: string; synonyms?: string[]; options?: string[]; unit?: string };
+type NewField = { id?: string; key?: string; label?: string; dtype?: string; synonyms?: string[]; options?: string[]; unit?: string };
 
 export function createType(input: { id?: string; label: string; plural?: string; icon?: string; fields?: NewField[]; hasPlace?: boolean }): string {
   const norm = (x?: string) => (x ?? '').trim().toLowerCase();
@@ -130,13 +89,12 @@ export function createType(input: { id?: string; label: string; plural?: string;
     const label = (f.label || '').trim();
     const ref = f.id || f.key;
     if (!label && !ref) continue;
-    const legacy = f.kind === 'number' ? 'number' : f.kind === 'longtext' ? 'text' : undefined;
-    const dtype = DATA_TYPE_IDS.includes(f.dtype as DataType) ? f.dtype : legacy;
+    const dtype = DATA_TYPE_IDS.includes(f.dtype as DataType) ? f.dtype : undefined;
     // Сначала существующее поле словаря (по id, названию или синониму), иначе новое
     const key = ensureField({ id: ref, label: label || ref!, dtype, synonyms: f.synonyms, options: f.options, unit: f.unit });
     if (BASE_FIELDS.includes(key) || BASE_FIELDS.includes(`props.${key}`) || fields.some((x) => x.key === key)) continue;
     const def = getField(key);
-    fields.push({ key, label: def?.label ?? label, kind: 'text', dtype: def?.dtype });
+    fields.push({ key, label: def?.label ?? label });
     if (fields.length >= 8) break;
   }
   const color = PALETTE[allTypes().length % PALETTE.length];
@@ -161,24 +119,15 @@ export function addTypeField(typeId: string, label: string, dtype?: DataType) {
   const key = ensureField({ label: label.trim(), dtype });
   if (t.fields.some((f) => f.key === key) || BASE_FIELDS.includes(`props.${key}`)) return;
   const def = getField(key);
-  updateTypeFields(typeId, [...t.fields, { key, label: def?.label ?? label.trim(), kind: 'text', dtype: def?.dtype }]);
+  updateTypeFields(typeId, [...t.fields, { key, label: def?.label ?? label.trim() }]);
 }
-
-const LEGACY_DTYPE: Record<FieldKind, DataType> = { text: 'string', longtext: 'text', number: 'number', enum: 'one_of' };
 
 /** Поля категории вместе с их типом данных и видом показа из словаря. */
 export function typeFields(t: CardTypeDef): ResolvedField[] {
   return t.fields.map((f) => {
     const def = getField(f.key);
     if (def) return { ...def, key: f.key, label: f.label || def.label };
-    return {
-      key: f.key,
-      id: f.key,
-      label: f.label,
-      dtype: f.dtype ?? LEGACY_DTYPE[f.kind] ?? 'string',
-      synonyms: [],
-      options: f.options?.map((o) => o.label) ?? null,
-    };
+    return { key: f.key, id: f.key, label: f.label, dtype: 'string' as DataType, synonyms: [], options: null };
   });
 }
 
