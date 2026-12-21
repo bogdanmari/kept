@@ -28,6 +28,9 @@ def shot(name):
     except Exception as e:  # noqa
         print('  dump error', e, flush=True)
     path = f'{OUT}/{step[0]:02d}-{name}.png'
+    if name in ('all-cards', 'card-from-list-1s'):
+        sh('shell', 'uiautomator', 'dump', '/sdcard/ui.xml')
+        open(f'{OUT}/{step[0]:02d}-{name}.xml', 'w').write(sh('shell', 'cat', '/sdcard/ui.xml'))
     with open(path, 'wb') as f:
         f.write(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)
     print('shot', path, flush=True)
@@ -246,8 +249,14 @@ if tap(r'^Все$', 2, required=False):
     row = find(r'Inception|Начало|Разбираю|фильм', ns=ns)
     if row is not None:
         a, b, c, d = bounds(row)
+        note(f'list row text bounds={bounds(row)}')
         tap_xy((a + c) // 2, (b + d) // 2, 1)
         shot('card-from-list-1s')
+        if find(r'Изменить') is None:
+            note('list tap #1 (title) did not open; trying thumbnail area')
+            tap_xy(int(W * 0.08), (b + d) // 2 + 10, 1.5)
+            if find(r'Изменить') is None:
+                note('list tap #2 (thumbnail) did not open either')
         time.sleep(3)
         shot('card-from-list')
         t0 = time.time()
