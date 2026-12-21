@@ -9,6 +9,11 @@ Expo SDK 58 / React Native 0.88 / TypeScript. Код в `src/`.
 - Ключ Gemini никогда не коммитим. Он берётся из настроек приложения или из секрета репозитория `GEMINI_API_KEY` (переменная `EXPO_PUBLIC_GEMINI_API_KEY` при сборке).
 - Папки `android/` и `ios/` генерируются, не правим их руками: нативные настройки только в `app.config.js` и плагинах.
 
+## Проверка на эмуляторе
+
+- `.github/workflows/ui-test.yml` запускается, если в сообщении коммита есть `[ui-test]` (такой коммит не публикует релиз). Собирает APK под x86_64, гоняет `scripts/ui_test.py` на эмуляторе Android и выкладывает скриншоты и `notes.txt` в пре-релиз `ui-test` (не «последний»).
+- Скачивать скриншоты через `gh api repos/<owner>/kept/releases/tags/ui-test` (артефакты Actions из песочницы недоступны).
+
 ## Устройство
 
 - Слой 1, оригиналы: `src/originals.ts` (файлы в `documents/originals/<год>/<месяц>/<id>/` + таблица `originals`).
