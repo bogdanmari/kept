@@ -150,7 +150,7 @@ def cat(path):
 def back_home():
     # Узлы главной видны и под открытыми экранами, поэтому смотрим на заголовки экранов поверх
     for _ in range(5):
-        if find(r'^(Все карточки|Оформление|Данные|Недавнее ·.*)$') is None and find(r'Файл повреждён|Открыть как текст') is None:
+        if find(r'^(Все карточки|Настройки|Журнал|Оформление|Данные|Недавнее ·.*)$') is None and find(r'Файл повреждён|Открыть как текст') is None:
             return
         key(4, 1.2)
 
@@ -335,8 +335,8 @@ back_home()
 # Испорченная карточка: «не разобрана» с «Обновить»
 if broken and tap(r'^Все$', 2, required=False):
     title = broken[:-3]
-    if scroll_to('^' + re.escape(title[:12]), 14):
-        tap('^' + re.escape(title[:12]), 2)
+    if scroll_to('^' + re.escape(title) + '$', 14):
+        tap('^' + re.escape(title) + '$', 2)
         shot('broken-card')
         if find(r'^Обновить$') is None:
             note('broken card: no Обновить button')

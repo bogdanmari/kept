@@ -266,7 +266,7 @@ async function scanSettings(t: Target, foreign: Foreign[]): Promise<boolean> {
 let agentsLoaded = false;
 
 /** Инструкции агентов. При первом проходе за запуск читаются все файлы (инструкции живут в памяти). */
-async function scanAgents(t: Target, foreign: Foreign[], loadAll: boolean) {
+async function scanAgents(t: Target, foreign: Foreign[], loadAll: boolean, quiet = false) {
   const files = t.list('Settings/agents');
   const names = new Set(AGENTS.map((a) => a.file));
   for (const e of files.values()) if (!names.has(e.name) && !ignorable(e.name)) foreign.push({ ...e, rel: `Settings/agents/${e.name}` });
@@ -282,7 +282,16 @@ async function scanAgents(t: Target, foreign: Foreign[], loadAll: boolean) {
     };
     if (!e) {
       applyAgent(a.id, null);
-      if (st) restore('Его файл удалили из папки.');
+      // quiet: папку только что подключили, файлов в ней ещё нет — это не «удалили»
+      if (st && !quiet) restore('Его файл удалили из папки.');
+      continue;
+    }
+    if (quiet && !st) {
+      // В новой папке свой файл агента: применяем, состояние запишет зеркало
+      try {
+        const prompt = parseAgent(await readText(e.uri));
+        applyAgent(a.id, prompt && prompt !== a.builtin.trim() ? prompt : null);
+      } catch {}
       continue;
     }
     try {
@@ -627,7 +636,7 @@ export async function scanFolder(force = false): Promise<void> {
   const t = Target.current();
   if (getMeta('vault_target') !== t.id) {
     // Папка новая для этой базы: проверять нечего, но свои инструкции агентов в ней могут быть
-    await scanAgents(t, [], true).catch(() => {});
+    await scanAgents(t, [], true, true).catch(() => {});
     return;
   }
   busy = true;

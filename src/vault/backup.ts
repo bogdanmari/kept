@@ -18,6 +18,7 @@ import { internalRoot, nameOfUri, Target, yieldUi } from './target';
 export async function exportBackup(onProgress?: (n: number) => void): Promise<string> {
   await mirrorIdle();
   const t = Target.current();
+  const started = Date.now();
   const day = nowIso().slice(0, 10);
   const out = new File(Paths.cache, `Kept-${day}.zip`);
   if (out.exists) out.delete();
@@ -62,6 +63,7 @@ export async function exportBackup(onProgress?: (n: number) => void): Promise<st
     handle.close();
   }
   log('info', `Бэкап собран: файлов ${n}`);
+  console.log(`[vault] backup files=${n} in ${Date.now() - started} ms size=${out.size}`);
   return out.uri;
 }
 
