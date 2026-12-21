@@ -190,6 +190,11 @@ sh('shell', 'am', 'start', '-n', f'{PKG}/.MainActivity')
 time.sleep(20)
 dismiss_system()
 shot('launch')
+if not top_activity_is_kept():
+    note('Kept is not in foreground after launch')
+    open(f'{OUT}/logcat-all.txt', 'w').write(sh('logcat', '-d', '-b', 'all', '-v', 'time')[-400000:])
+    open(f'{OUT}/notes.txt', 'w').write('\n'.join(notes) + '\n')
+    raise SystemExit(0)
 
 # --- Папка: «Разрешить» → системный выбор папки → «Использовать эту папку» → «Разрешить»
 if tap(r'^Разрешить$', 3, required=False):
