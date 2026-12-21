@@ -253,6 +253,8 @@ if tap(r'^Все$', 2, required=False):
         t0 = time.time()
         key(4, 2)
         shot('card-from-list-back')
+        if find(r'Все карточки') is None:
+            note('back from card closed the list too (or card never opened)')
         if find(r'Все карточки|Inception|Начало') is None:
             note('after back from card in list: list not visible')
         note(f'back response check took {time.time()-t0:.1f}s')

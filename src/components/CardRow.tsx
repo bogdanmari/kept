@@ -1,10 +1,8 @@
-import { memo, useState } from 'react';
-import { Alert, Image, Pressable, StyleSheet, View } from 'react-native';
+import { memo, useRef } from 'react';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { Text } from './Text';
 import { Icon, typeIconName } from './Icon';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { deleteCard, type Card } from '../cards';
 import { archiveWithUndo, deleteWithUndo } from '../actions';
 import { formatDate, parseLocal } from '../lib/dates';
@@ -107,10 +105,10 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
 }) {
   const c = useColors();
   const toast = useToast();
-  const x = useSharedValue(0);
-  const close = () => {
-    x.value = withTiming(0, { duration: 180 });
-  };
+  // Смахивание — обычная горизонтальная прокрутка строки (нативная, не мешает нажатиям и прокрутке списка)
+  const scroller = useRef<ScrollViewInstance>(null);
+  const x = useRef(0);
+  const close = () => scroller.current?.scrollTo({ x: 0, animated: true });
   const failed = card.state === 'error' || (card.state === 'pending' && !!card.error);
   const m = typeMeta(card.type);
 
@@ -120,31 +118,10 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
   };
   const tapRow = () => {
     // Открытую строку нажатие сначала закрывает
-    if (x.value < -4) close();
+    if (x.current > 4) close();
     else onPress();
   };
   const swipeMode = swipe && !selecting;
-  // В смахиваемой строке нажатия ловит тот же обработчик жестов, что и смахивание:
-  // обычный Pressable внутри него на Android нажатий не получал (карточка из списка не открывалась).
-  const [pressed, setPressed] = useState(false);
-  const retryTap = Gesture.Tap().runOnJS(true).onEnd((_e, ok) => {
-    if (ok) retry();
-  });
-  const tap = Gesture.Tap()
-    .runOnJS(true)
-    .maxDuration(600)
-    .maxDistance(12)
-    .requireExternalGestureToFail(retryTap)
-    .onBegin(() => setPressed(true))
-    .onFinalize(() => setPressed(false))
-    .onEnd((_e, ok) => {
-      if (ok) tapRow();
-    });
-  const long = Gesture.LongPress()
-    .runOnJS(true)
-    .minDuration(350)
-    .onStart(() => onLongPress?.());
-  const press = Gesture.Exclusive(long, tap);
 
   const content = (
     <>
@@ -179,29 +156,19 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
           </View>
         </View>
         {failed ? (
-          swipeMode ? (
-            <GestureDetector gesture={retryTap}>
-              <View hitSlop={10} style={[styles.retry, { borderColor: c.line }]}>
-                <Icon name="refresh" size={17} />
-              </View>
-            </GestureDetector>
-          ) : (
-            <Pressable hitSlop={10} onPress={retry} style={[styles.retry, { borderColor: c.line }]}>
-              <Icon name="refresh" size={17} />
-            </Pressable>
-          )
+          <Pressable hitSlop={10} onPress={retry} style={[styles.retry, { borderColor: c.line }]}>
+            <Icon name="refresh" size={17} />
+          </Pressable>
         ) : null}
       </View>
     </>
   );
-  const row = swipeMode ? (
-    <View style={[styles.row, { backgroundColor: pressed || selected ? c.surface : c.bg }]}>{content}</View>
-  ) : (
+  const row = (
     <Pressable
       onPress={tapRow}
       onLongPress={onLongPress}
       delayLongPress={350}
-      style={({ pressed: p }) => [styles.row, { backgroundColor: p || selected ? c.surface : c.bg }]}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed || selected ? c.surface : c.bg }]}
     >
       {content}
     </Pressable>
@@ -209,7 +176,7 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
   if (!swipeMode) return row;
   const archived = !!card.archived_at;
   return (
-    <SwipeRow x={x} press={press}
+    <SwipeRow scroller={scroller} x={x}
       actions={
         <View style={styles.actions}>
           <Pressable
@@ -243,37 +210,29 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
 export const ROW_HEIGHT = 70;
 const ACTIONS_W = 176;
 
-/** Смахивание строки влево. Срабатывает только на явно горизонтальный жест:
- * если палец пошёл вертикально, жест сразу сдаётся и не мешает прокрутке списка
- * (раньше смахивание перехватывало быструю прокрутку, и список «упирался»). */
-function SwipeRow({ x, press, actions, children }: { x: SharedValue<number>; press: ReturnType<typeof Gesture.Exclusive>; actions: React.ReactNode; children: React.ReactNode }) {
-  const start = useSharedValue(0);
-  const pan = Gesture.Pan()
-    .activeOffsetX([-18, 18])
-    .failOffsetY([-8, 8])
-    .onBegin(() => {
-      'worklet';
-      start.value = x.value;
-    })
-    .onUpdate((e) => {
-      'worklet';
-      const v = start.value + e.translationX;
-      x.value = v > 0 ? 0 : v < -ACTIONS_W ? -ACTIONS_W + (v + ACTIONS_W) * 0.25 : v;
-    })
-    .onEnd((e) => {
-      'worklet';
-      const open = x.value < -ACTIONS_W / 2 || e.velocityX < -700;
-      x.value = withTiming(open && e.velocityX < 700 ? -ACTIONS_W : 0, { duration: 180 });
-    });
-  const front = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const back = useAnimatedStyle(() => ({ opacity: x.value < -2 ? 1 : 0 }));
+/** Смахивание строки влево открывает «В архив» и «Удалить». Это горизонтальная прокрутка с защёлкой:
+ * нажатия по строке и вертикальная прокрутка списка работают как обычно. */
+function SwipeRow({ scroller, x, actions, children }: { scroller: React.RefObject<ScrollViewInstance | null>; x: React.MutableRefObject<number>; actions: React.ReactNode; children: React.ReactNode }) {
+  const { width } = useWindowDimensions();
   return (
-    <View style={{ height: ROW_HEIGHT, overflow: 'hidden' }}>
-      <Animated.View style={[styles.behind, back]}>{actions}</Animated.View>
-      <GestureDetector gesture={Gesture.Race(pan, press)}>
-        <Animated.View style={front}>{children}</Animated.View>
-      </GestureDetector>
-    </View>
+    <ScrollView
+      ref={scroller}
+      horizontal
+      nestedScrollEnabled
+      showsHorizontalScrollIndicator={false}
+      bounces={false}
+      overScrollMode="never"
+      snapToOffsets={[0, ACTIONS_W]}
+      snapToEnd={false}
+      decelerationRate="fast"
+      disableIntervalMomentum
+      scrollEventThrottle={32}
+      onScroll={(e) => (x.current = e.nativeEvent.contentOffset.x)}
+      style={{ height: ROW_HEIGHT }}
+    >
+      <View style={{ width }}>{children}</View>
+      {actions}
+    </ScrollView>
   );
 }
 
@@ -285,7 +244,6 @@ const styles = StyleSheet.create({
   check: { width: 24, height: 24, borderRadius: 7, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   retry: { width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   actions: { flexDirection: 'row', width: ACTIONS_W, height: ROW_HEIGHT },
-  behind: { position: 'absolute', right: 0, top: 0, bottom: 0, flexDirection: 'row' },
   action: { width: 88, alignItems: 'center', justifyContent: 'center', gap: 4 },
   actionText: { fontSize: 12, fontWeight: '700' },
 });
