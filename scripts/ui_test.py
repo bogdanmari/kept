@@ -135,8 +135,16 @@ def log_lines(pattern):
     return [l for l in out.splitlines() if pattern in l]
 
 
+def q(path):
+    return "'" + path.replace("'", "'\\''") + "'"
+
+
 def ls(path):
-    return [x for x in sh('shell', 'ls', '-1', path).splitlines() if x and 'No such file' not in x]
+    return [x for x in sh('shell', f'ls -1 {q(path)}').splitlines() if x and 'No such file' not in x]
+
+
+def cat(path):
+    return sh('shell', f'cat {q(path)}')
 
 
 def back_home():
@@ -258,23 +266,25 @@ tap_card_timed('after mirror')
 cards = ls('/sdcard/Documents/Kept/Cards')
 sample = next((c for c in cards if c.startswith('Сакартвело')), cards[0] if cards else None)
 if sample:
-    body = sh('shell', 'cat', f'/sdcard/Documents/Kept/Cards/{sample}')
+    body = cat(f'/sdcard/Documents/Kept/Cards/{sample}')
     open(f'{OUT}/sample-card.md', 'w').write(body)
     note(f'sample card {sample}:\n' + body[:900])
 m0 = (ls('/sdcard/Documents/Kept/Saves') or [''])[0]
 s0 = (ls(f'/sdcard/Documents/Kept/Saves/{m0}') or [''])[0]
 if s0:
-    note(f'sample save {m0}/{s0}: {ls(f"/sdcard/Documents/Kept/Saves/{m0}/{s0}")}\n' + sh('shell', 'cat', f'/sdcard/Documents/Kept/Saves/{m0}/{s0}/text.md')[:400])
+    note(f'sample save {m0}/{s0}: {ls(f"/sdcard/Documents/Kept/Saves/{m0}/{s0}")}\n' + cat(f'/sdcard/Documents/Kept/Saves/{m0}/{s0}/text.md')[:400])
 chat = ls('/sdcard/Documents/Kept/Chat')
 if chat:
-    note('chat file head:\n' + sh('shell', 'cat', f'/sdcard/Documents/Kept/Chat/{chat[-1]}')[:500])
-note('categories.json head:\n' + sh('shell', 'cat', '/sdcard/Documents/Kept/Settings/categories.json')[:400])
+    note('chat file head:\n' + cat(f'/sdcard/Documents/Kept/Chat/{chat[-1]}')[:700])
+note('categories.json head:\n' + cat('/sdcard/Documents/Kept/Settings/categories.json')[:300])
+note('parser.md head:\n' + cat('/sdcard/Documents/Kept/Settings/agents/parser.md')[:200])
 
 # --- Правки в папке руками: карточка, удалённый агент, битые настройки, битая карточка
 K = '/sdcard/Documents/Kept'
 target = next((c for c in cards if c.startswith('Заметка')), None)
 if target:
-    sh('shell', f"sed -i 's/^title: .*/title: Переименована руками/' '{K}/Cards/{target}'")
+    sh('shell', f"sed -i 's/^title: .*/title: Переименована руками/' {q(K + '/Cards/' + target)}")
+    note(f'hand-edited {target}')
 sh('shell', 'rm', f'{K}/Settings/agents/librarian.md')
 sh('shell', f"echo '{{ broken json' > {K}/Settings/rules.json")
 sh('shell', f"printf 'просто текст без шапки\\nвторая строка' > '{K}/Cards/Битая карточка.md'")
@@ -292,27 +302,29 @@ if find(r'Восстановить файл') is not None:
     tap(r'Восстановить файл', 2)
     time.sleep(4)
     note(f'agents after restore: {ls(K + "/Settings/agents")}')
-tap(r'^search$', 2)
-text('Pereimenovana')
-time.sleep(1)
-shot('search-renamed')
-key(4, 1)
-key(4, 1)
+if tap(r'^Все$', 2, required=False):
+    if scroll_to(r'Переименована руками', 14):
+        shot('renamed-card-in-list')
+    else:
+        note('hand-renamed card not found in list')
 back_home()
 
 # --- Пересборка из папки: битая карточка появляется как «Файл повреждён»
 tap(r'^gear$', 2)
 if scroll_to(r'Собрать заново из папки'):
     tap(r'Собрать заново из папки', 2)
-    tap(r'^Собрать$', 2)
-    for _ in range(40):
-        time.sleep(3)
+    tap(r'^Собрать$', 0.5)
+    tr = time.time()
+    for _ in range(60):
+        time.sleep(2)
         if find(r'Готово: карточек|^Собрать заново из папки$') is not None:
             break
+    note(f'rebuild took ~{time.time() - tr:.0f}s')
     shot('rebuild-done')
 back_home()
 time.sleep(2)
-note(f'after rebuild: cards files={len(ls(K + "/Cards"))}')
+note(f'after rebuild: cards files={len(ls(K + "/Cards"))} Kept={ls(K)}')
+note('cards dir sample: ' + ', '.join(ls(K + '/Cards')[:8]))
 if tap(r'^Все$', 2, required=False):
     if scroll_to(r'Битая карточка', 12):
         tap(r'Битая карточка', 2)
