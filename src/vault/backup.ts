@@ -48,7 +48,8 @@ export async function exportBackup(onProgress?: (n: number) => void): Promise<st
       zip.add(entry);
       entry.push(await new File(item.uri).bytes(), true);
       await flush();
-      onProgress?.(++n);
+      n++;
+      onProgress?.(n);
       if (n % 5 === 0) await yieldUi(8);
     }
   };
