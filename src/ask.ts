@@ -1,7 +1,7 @@
 import { File } from 'expo-file-system';
 import { ASK, cardLine } from './ai/ask';
 import type { AiPart } from './ai/provider';
-import { addCorrections, allCards, archiveCard, deleteCard, getCard, searchCards, type Card } from './cards';
+import { addCorrections, allCards, archiveCard, getCard, searchCards, trashCards, type Card } from './cards';
 import { addReminder, cancelAllFor, syncAutoReminders } from './reminders';
 import { ensureField, findField, getField, parseValue, setFieldDisplay } from './fields';
 import { formatDateTime, parseLocal } from './lib/dates';
@@ -121,7 +121,7 @@ export async function runAction(a: Action): Promise<string> {
     if (!getCard(id)) continue;
     if (a.kind === 'delete') {
       await cancelAllFor(id);
-      deleteCard(id);
+      trashCards([id], true);
     } else if (a.kind === 'archive') {
       archiveCard(id, true);
       await cancelAllFor(id);

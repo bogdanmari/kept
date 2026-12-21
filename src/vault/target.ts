@@ -173,7 +173,7 @@ export class Target {
    * Пишет текстовый файл. Старый файл (oldUri) удаляется: Android не всегда обрезает файл при перезаписи,
    * поэтому пишем заново. Внутри приложения файл с тем же именем просто перезаписывается.
    */
-  async writeText(where: string, name: string, text: string, oldUri?: string | null, mime = 'text/markdown'): Promise<{ name: string; uri: string; mtime: number | null }> {
+  async writeText(where: string, name: string, text: string, oldUri?: string | null, mime = 'text/markdown'): Promise<{ name: string; uri: string; mtime: number | null; size: number | null }> {
     const parent = this.parentOf(where);
     let f: File | null = null;
     if (oldUri) {
@@ -182,7 +182,26 @@ export class Target {
     }
     if (!f) f = this.newFile(parent, name, mime);
     await f.write(text);
-    return { name: nameOfUri(f.uri) || name, uri: f.uri, mtime: mtimeOf(f.uri) };
+    const p = printOf(f.uri);
+    return { name: nameOfUri(f.uri) || name, uri: f.uri, mtime: p.mtime, size: p.size };
+  }
+
+  /** Переносит файл (или все файлы папки) в другую папку Kept: копия + удаление. Возвращает, сколько файлов перенесено. */
+  async moveInto(destRel: string, srcUri: string, name: string, isDir: boolean): Promise<number> {
+    if (isDir) {
+      let n = 0;
+      for (const item of new Directory(srcUri).list()) {
+        n += await this.moveInto(destRel, item.uri, nameOfUri(item.uri), item instanceof Directory);
+        await yieldUi();
+      }
+      removeUri(srcUri);
+      return n;
+    }
+    const out = this.newFile(this.dir(destRel), name, 'application/octet-stream');
+    await out.write(await new File(srcUri).bytes());
+    removeUri(srcUri);
+    this.forget(destRel);
+    return 1;
   }
 
   /** Копирует файл (например фото оригинала) в папку. Тот же файл внутри приложения не копируется. */
@@ -203,12 +222,15 @@ export class Target {
 export function removeUri(uri: string) {
   try {
     const f = new File(uri);
-    if (f.exists) f.delete();
-  } catch {
-    try {
-      new Directory(uri).delete();
-    } catch {}
-  }
+    if (f.exists) {
+      f.delete();
+      return;
+    }
+  } catch {}
+  try {
+    const d = new Directory(uri);
+    if (d.exists) d.delete();
+  } catch {}
 }
 
 export function mtimeOf(uri: string): number | null {
@@ -216,6 +238,16 @@ export function mtimeOf(uri: string): number | null {
     return new File(uri).modificationTime ?? null;
   } catch {
     return null;
+  }
+}
+
+/** «Отпечаток» файла: время изменения и размер. Дёшево, файл не читается. */
+export function printOf(uri: string): { mtime: number | null; size: number | null } {
+  try {
+    const f = new File(uri);
+    return { mtime: f.modificationTime ?? null, size: typeof f.size === 'number' ? f.size : null };
+  } catch {
+    return { mtime: null, size: null };
   }
 }
 

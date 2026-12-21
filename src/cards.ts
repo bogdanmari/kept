@@ -34,6 +34,7 @@ export type CardRow = {
   hidden: number;
   expires_at: string | null;
   types: string | null;
+  trashed_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -64,7 +65,7 @@ export function parseCard(r: CardRow): Card {
 }
 
 /** Поля, которые человек может поправить. Поля из props пишутся как 'props.<имя>'. */
-export const TOP_FIELDS = ['type', 'title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'lat', 'lon', 'tags', 'entity_ref', 'archived_at', 'favorite', 'hidden', 'expires_at'] as const;
+export const TOP_FIELDS = ['type', 'title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'lat', 'lon', 'tags', 'entity_ref', 'archived_at', 'favorite', 'hidden', 'expires_at', 'trashed_at'] as const;
 
 type Fields = Record<string, unknown> & { props: Props };
 
@@ -142,6 +143,7 @@ export function folderToFields(c: Record<string, unknown>): Fields {
     tags: Array.isArray(c.tags) ? (c.tags as unknown[]).map(s).filter(Boolean) : [],
     expires_at: normalizeDate(c.expires_at),
     archived_at: s(c.archived_at),
+    trashed_at: s(c.trashed_at),
     favorite: c.favorite ? 1 : 0,
     hidden: c.hidden ? 1 : 0,
     entity_ref: s(c.entity_ref),
@@ -196,6 +198,7 @@ export function assembleCard(cardId: string) {
   f = f as Fields;
   if (!fromFolder) {
     f.archived_at = null;
+    f.trashed_at = null;
     f.entity_ref = null;
     f.favorite = 0;
     f.hidden = 0;
@@ -216,7 +219,7 @@ export function assembleCard(cardId: string) {
   const now = nowIso();
   d.runSync(
     `UPDATE cards SET type=?, title=?, summary=?, archived_at=?, date_start=?, date_end=?, lat=?, lon=?, place_name=?, address=?,
-       with_whom=?, tags=?, props=?, entity_ref=?, confidence=?, favorite=?, hidden=?, expires_at=?, types=?, updated_at=? WHERE id=?`,
+       with_whom=?, tags=?, props=?, entity_ref=?, confidence=?, favorite=?, hidden=?, expires_at=?, types=?, trashed_at=?, updated_at=? WHERE id=?`,
     (f.type as string) ?? null,
     (f.title as string) ?? card.title,
     (f.summary as string) ?? null,
@@ -237,6 +240,7 @@ export function assembleCard(cardId: string) {
     (f.expires_at as string) ?? null,
     // Карточка хранит список типов; пока используется один, главный
     JSON.stringify(f.type ? [f.type] : []),
+    (f.trashed_at as string) ?? null,
     now,
     cardId,
   );
@@ -312,24 +316,24 @@ export function getCard(id: string): Card | null {
 
 /** Скрытые карточки не показываются нигде, пока их явно не попросить. */
 export function allCards(includeArchived = false, includeHidden = false): Card[] {
-  const where = [includeArchived ? null : 'archived_at IS NULL', includeHidden ? null : 'hidden = 0'].filter(Boolean);
+  const where = ['trashed_at IS NULL', includeArchived ? null : 'archived_at IS NULL', includeHidden ? null : 'hidden = 0'].filter(Boolean);
   const rows = db().getAllSync<CardRow>(`SELECT * FROM cards ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC`);
   return rows.map(parseCard);
 }
 
 export function favoriteCards(): Card[] {
-  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE favorite = 1 AND archived_at IS NULL ORDER BY updated_at DESC').map(parseCard);
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE favorite = 1 AND archived_at IS NULL AND trashed_at IS NULL ORDER BY updated_at DESC').map(parseCard);
 }
 
 export function hiddenCards(): Card[] {
-  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE hidden = 1 ORDER BY created_at DESC').map(parseCard);
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE hidden = 1 AND trashed_at IS NULL ORDER BY created_at DESC').map(parseCard);
 }
 
 /** Карточки, у которых прошёл срок «Актуально до»: Kept предлагает убрать их в архив. */
 export function expiredCards(): Card[] {
   const today = new Date();
   const d = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE archived_at IS NULL AND expires_at IS NOT NULL AND substr(expires_at, 1, 10) < ? ORDER BY expires_at', d).map(parseCard);
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE archived_at IS NULL AND trashed_at IS NULL AND expires_at IS NOT NULL AND substr(expires_at, 1, 10) < ? ORDER BY expires_at', d).map(parseCard);
 }
 
 export function searchCards(q: string, opts: { archived: boolean | null; types: CardType[]; period: 'all' | 'future' | 'past'; hidden?: boolean }): Card[] {
@@ -346,7 +350,7 @@ export function searchCards(q: string, opts: { archived: boolean | null; types: 
   }
   if (opts.archived !== null) where.push(opts.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
   if (!opts.hidden) where.push('hidden = 0');
-  if (!where.length) where.push('1=1');
+  where.push('trashed_at IS NULL');
   if (opts.types.length) {
     where.push(`type IN (${opts.types.map(() => '?').join(',')})`);
     args.push(...opts.types);
@@ -385,21 +389,21 @@ export function relatedCards(card: Card, limit = 6): { card: Card; reason: strin
     }
   };
   const d = db();
-  push(d.getAllSync<CardRow>('SELECT * FROM cards WHERE original_id = ? AND id != ? ORDER BY slot', card.original_id, card.id), 'из того же сохранения');
+  push(d.getAllSync<CardRow>('SELECT * FROM cards WHERE original_id = ? AND id != ? AND trashed_at IS NULL ORDER BY slot', card.original_id, card.id), 'из того же сохранения');
   if (card.with_whom) {
-    push(d.getAllSync<CardRow>("SELECT * FROM cards WHERE archived_at IS NULL AND lower(with_whom) = lower(?) ORDER BY created_at DESC LIMIT 10", card.with_whom), `тоже с ${card.with_whom}`);
+    push(d.getAllSync<CardRow>("SELECT * FROM cards WHERE archived_at IS NULL AND trashed_at IS NULL AND lower(with_whom) = lower(?) ORDER BY created_at DESC LIMIT 10", card.with_whom), `тоже с ${card.with_whom}`);
   }
   if (card.place_name) {
-    push(d.getAllSync<CardRow>('SELECT * FROM cards WHERE archived_at IS NULL AND lower(place_name) = lower(?) ORDER BY created_at DESC LIMIT 10', card.place_name), `тоже в ${card.place_name}`);
+    push(d.getAllSync<CardRow>('SELECT * FROM cards WHERE archived_at IS NULL AND trashed_at IS NULL AND lower(place_name) = lower(?) ORDER BY created_at DESC LIMIT 10', card.place_name), `тоже в ${card.place_name}`);
   }
   for (const tag of card.tags) {
-    push(d.getAllSync<CardRow>(`SELECT * FROM cards WHERE archived_at IS NULL AND tags LIKE ? ORDER BY created_at DESC LIMIT 10`, `%"${tag}"%`), `тег «${tag}»`);
+    push(d.getAllSync<CardRow>(`SELECT * FROM cards WHERE archived_at IS NULL AND trashed_at IS NULL AND tags LIKE ? ORDER BY created_at DESC LIMIT 10`, `%"${tag}"%`), `тег «${tag}»`);
   }
   return out;
 }
 
 export function allTags(): string[] {
-  const rows = db().getAllSync<{ tags: string | null }>('SELECT tags FROM cards WHERE tags IS NOT NULL');
+  const rows = db().getAllSync<{ tags: string | null }>('SELECT tags FROM cards WHERE tags IS NOT NULL AND trashed_at IS NULL');
   const m = new Map<string, number>();
   for (const r of rows) {
     try {
@@ -410,7 +414,7 @@ export function allTags(): string[] {
 }
 
 export function typeCounts(): Map<string, number> {
-  const rows = db().getAllSync<{ type: string | null; n: number }>('SELECT type, COUNT(*) n FROM cards WHERE archived_at IS NULL AND hidden = 0 GROUP BY type');
+  const rows = db().getAllSync<{ type: string | null; n: number }>('SELECT type, COUNT(*) n FROM cards WHERE archived_at IS NULL AND hidden = 0 AND trashed_at IS NULL GROUP BY type');
   return new Map(rows.map((r) => [r.type ?? 'note', r.n]));
 }
 
@@ -459,6 +463,15 @@ export function deleteCards(ids: string[]) {
     }
   });
   notifyChange();
+}
+
+/** Корзина: карточка пропадает отовсюду, но её можно вернуть или удалить навсегда. */
+export function trashCards(ids: string[], trashed = true) {
+  for (const id of ids) addCorrection(id, 'trashed_at', trashed ? nowIso() : null);
+}
+
+export function trashedCards(): Card[] {
+  return db().getAllSync<CardRow>('SELECT * FROM cards WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC').map(parseCard);
 }
 
 export function archiveCards(ids: string[], archived = true) {

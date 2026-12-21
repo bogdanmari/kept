@@ -3,7 +3,7 @@ import type { ShareIntent } from 'expo-share-intent';
 import type { ChatContext } from './chat';
 import type { SharedFile } from './originals';
 
-export type Space = 'favorite' | 'calendar' | 'map' | 'gallery' | 'people' | 'checklists' | 'archive' | 'hidden';
+export type Space = 'favorite' | 'calendar' | 'map' | 'gallery' | 'people' | 'checklists' | 'archive' | 'hidden' | 'trash';
 
 export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'card'; id: string; draft?: boolean }

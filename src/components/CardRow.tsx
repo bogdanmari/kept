@@ -4,7 +4,7 @@ import { Text } from './Text';
 import { Icon, typeIconName } from './Icon';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { deleteCard, type Card } from '../cards';
-import { archiveWithUndo, deleteWithUndo } from '../actions';
+import { archiveWithUndo, deleteForever, moveToTrash, restoreFromTrash } from '../actions';
 import { formatDate, parseLocal } from '../lib/dates';
 import { retryCard } from '../pipeline';
 import { cancelAllFor } from '../reminders';
@@ -175,6 +175,7 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
   );
   if (!swipeMode) return row;
   const archived = !!card.archived_at;
+  const trashed = !!card.trashed_at;
   return (
     <SwipeRow scroller={scroller} x={x}
       actions={
@@ -183,21 +184,23 @@ export const CardRow = memo(function CardRow({ card, onPress, swipe = true, onLo
             style={[styles.action, { backgroundColor: c.surface }]}
             onPress={() => {
               close();
-              archiveWithUndo([card.id], toast, !archived, card.title);
+              if (trashed) restoreFromTrash([card.id], toast);
+              else archiveWithUndo([card.id], toast, !archived, card.title);
             }}
           >
-            <Icon name={archived ? 'undo' : 'archive'} size={20} />
-            <Text style={[styles.actionText, { color: c.text }]}>{archived ? 'Вернуть' : 'В архив'}</Text>
+            <Icon name={archived || trashed ? 'undo' : 'archive'} size={20} />
+            <Text style={[styles.actionText, { color: c.text }]}>{archived || trashed ? 'Вернуть' : 'В архив'}</Text>
           </Pressable>
           <Pressable
             style={[styles.action, { backgroundColor: c.text }]}
             onPress={() => {
               close();
-              deleteWithUndo([card.id], toast, card.title);
+              if (trashed) deleteForever([card.id], toast);
+              else moveToTrash([card.id], toast, card.title);
             }}
           >
             <Icon name="trash" size={20} color={c.bg} />
-            <Text style={[styles.actionText, { color: c.bg }]}>Удалить</Text>
+            <Text style={[styles.actionText, { color: c.bg }]}>{trashed ? 'Навсегда' : 'Удалить'}</Text>
           </Pressable>
         </View>
       }

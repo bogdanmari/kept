@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { archiveWithUndo, deleteWithUndo } from '../actions';
+import { archiveWithUndo, deleteForever, moveToTrash, restoreFromTrash } from '../actions';
 import { useColors } from '../theme';
 import { useToast } from '../toast';
 import { Icon } from './Icon';
@@ -75,7 +75,7 @@ export function SelectionHeader({ sel, topInset = 0 }: { sel: Selection; topInse
 }
 
 /** Нижняя панель выбора: «В архив» (в архиве «Вернуть») и «Удалить». */
-export function SelectionBar({ sel, archived }: { sel: Selection; archived?: boolean }) {
+export function SelectionBar({ sel, archived, trash }: { sel: Selection; archived?: boolean; trash?: boolean }) {
   const c = useColors();
   const toast = useToast();
   const insets = useSafeAreaInsets();
@@ -84,20 +84,21 @@ export function SelectionBar({ sel, archived }: { sel: Selection; archived?: boo
     <View style={[styles.bar, { bottom: insets.bottom + 12, backgroundColor: c.dark ? '#1C1D1B' : '#111' }]}>
       <Pressable
         onPress={() => {
-          archiveWithUndo(ids, toast, !archived);
+          if (trash) restoreFromTrash(ids, toast);
+          else archiveWithUndo(ids, toast, !archived);
           sel.clear();
         }}
         style={({ pressed }) => [styles.btn, { backgroundColor: 'rgba(255,255,255,0.1)', opacity: pressed ? 0.7 : 1 }]}
       >
-        <Icon name={archived ? 'undo' : 'archive'} size={18} color="#fff" />
-        <Text style={styles.btnText}>{archived ? 'Вернуть' : 'В архив'}</Text>
+        <Icon name={archived || trash ? 'undo' : 'archive'} size={18} color="#fff" />
+        <Text style={styles.btnText}>{archived || trash ? 'Вернуть' : 'В архив'}</Text>
       </Pressable>
       <Pressable
-        onPress={() => deleteWithUndo(ids, toast, null, sel.clear)}
+        onPress={() => (trash ? deleteForever(ids, toast, sel.clear) : moveToTrash(ids, toast, null, sel.clear))}
         style={({ pressed }) => [styles.btn, { backgroundColor: c.danger, opacity: pressed ? 0.7 : 1 }]}
       >
         <Icon name="trash" size={18} color="#fff" />
-        <Text style={styles.btnText}>Удалить</Text>
+        <Text style={styles.btnText}>{trash ? 'Навсегда' : 'Удалить'}</Text>
       </Pressable>
     </View>
   );

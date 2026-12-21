@@ -193,7 +193,7 @@ function Body({ ex, onPush, onBack, onSel }: { ex: Ex; onPush: (e: Ex) => void; 
     );
   }
 
-  if (ex.kind === 'space' && (ex.id === 'favorite' || ex.id === 'hidden' || ex.id === 'archive')) {
+  if (ex.kind === 'space' && (ex.id === 'favorite' || ex.id === 'hidden' || ex.id === 'archive' || ex.id === 'trash')) {
     return (
       <Animated.View style={{ flex: 1, opacity: fade }}>
         {search}
@@ -284,6 +284,7 @@ function Categories({ q, onOpen, onSpace }: { q: string; onOpen: (id: string, em
   const system = [
     { id: 'archive' as Space, title: 'Архив', icon: 'archive' as const, n: sc?.archive ?? 0 },
     { id: 'hidden' as Space, title: 'Скрытое', icon: 'eyeoff' as const, n: sc?.hidden ?? 0 },
+    { id: 'trash' as Space, title: 'Корзина', icon: 'trash' as const, n: sc?.trash ?? 0 },
   ].filter((x) => match(x.title));
   return (
     <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, paddingBottom: 100, gap: 10 }}>
@@ -321,12 +322,16 @@ function Cards({ q, type, space, onOpen, onSel }: { q: string; type: string | nu
   const all = useLive(() => (space ? spaceCards(space) : allCards(false)), [space]) ?? [];
   const found = useLive(
     () =>
-      q.trim()
+      space === 'trash'
+        ? q.trim()
+          ? all.filter((x) => [x.title, x.summary].some((t) => (t ?? '').toLowerCase().includes(q.trim().toLowerCase())))
+          : null
+        : q.trim()
         ? searchCards(q, { archived: space === 'archive' ? true : space === 'hidden' ? null : false, types: type ? [type] : [], period: 'all', hidden: space === 'hidden' })
         : null,
-    [q, type, space],
+    [q, type, space, all],
   );
-  const scoped = useMemo(() => (found && space && space !== 'archive' ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found), [found, space]);
+  const scoped = useMemo(() => (found && space && space !== 'archive' && space !== 'trash' ? found.filter((x) => (space === 'hidden' ? x.hidden : x.favorite)) : found), [found, space]);
   const data: Card[] = useMemo(() => scoped ?? (type ? all.filter((x) => x.type === type) : all), [scoped, type, all]);
   const ids = useMemo(() => data.map((x) => x.id), [data]);
   const sel = useSelection(ids);
@@ -355,14 +360,14 @@ function Cards({ q, type, space, onOpen, onSel }: { q: string; type: string | nu
             onPress={() => (sel.on ? sel.toggle(item.id) : onOpen(item.id))}
           />
         )}
-        ListEmptyComponent={q.trim() ? <Empty icon="search" title="Ничего не нашлось" /> : <Empty icon={space === 'archive' ? 'archive' : 'spark'} title="Пока пусто" />}
+        ListEmptyComponent={q.trim() ? <Empty icon="search" title="Ничего не нашлось" /> : <Empty icon={space === 'archive' ? 'archive' : space === 'trash' ? 'trash' : 'spark'} title={space === 'trash' ? 'Корзина пуста' : 'Пока пусто'} />}
         ListFooterComponent={
           data.length && !sel.on ? (
             <Text style={{ textAlign: 'center', color: c.textDim, marginTop: 16, fontSize: 12 }}>Смахни карточку влево или долго нажми, чтобы выбрать несколько</Text>
           ) : undefined
         }
       />
-      {sel.on ? <SelectionBar sel={sel} archived={space === 'archive'} /> : null}
+      {sel.on ? <SelectionBar sel={sel} archived={space === 'archive'} trash={space === 'trash'} /> : null}
     </View>
   );
 }

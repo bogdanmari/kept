@@ -157,7 +157,7 @@ async function ask(msgId: string, input: { text?: string | null; audioUri?: stri
 export function messageCards(cardIds: string[]): Card[] {
   if (!cardIds.length) return [];
   const rows = db().getAllSync<CardRow>(
-    `SELECT * FROM cards WHERE original_id IN (SELECT original_id FROM cards WHERE id IN (${cardIds.map(() => '?').join(',')})) ORDER BY created_at, slot`,
+    `SELECT * FROM cards WHERE trashed_at IS NULL AND original_id IN (SELECT original_id FROM cards WHERE id IN (${cardIds.map(() => '?').join(',')})) ORDER BY created_at, slot`,
     ...cardIds,
   );
   return rows.map(parseCard);

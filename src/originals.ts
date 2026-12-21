@@ -46,7 +46,7 @@ export function extractUrl(text: string | null | undefined): string | null {
 }
 
 /** Папка сохранения внутри Kept: Saves/2026-12/«2026-12-21 10-15-03» (при совпадении « (1)»). */
-function newSaveDir(iso: string): { dir: Directory; rel: string } {
+export function newSaveDir(iso: string): { dir: Directory; rel: string } {
   const month = monthName(iso);
   const parent = new Directory(internalRoot(), 'Saves', month);
   parent.create({ intermediates: true, idempotent: true });

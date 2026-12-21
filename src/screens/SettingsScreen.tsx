@@ -10,6 +10,9 @@ import { openKeptFolder, pickFolder, savedFolder } from '../folder';
 import { VaultIssues } from '../components/VaultIssues';
 import { useVaultProgress } from '../vault/issues';
 import { rebuildFromFolder, vaultBusy } from '../vault/sync';
+import { exportBackup, importBackup, wipeAll } from '../vault/backup';
+import * as Sharing from 'expo-sharing';
+import { File } from 'expo-file-system';
 import { generateTestData } from '../dev';
 import { useNav } from '../nav';
 import { processQueue } from '../pipeline';
@@ -83,6 +86,7 @@ export function SettingsScreen() {
   const [checking, setChecking] = useState(false);
   const [notify, setNotify] = useState(notificationsOn());
   const [folderBusy, setFolderBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState<'export' | 'import' | null>(null);
   const progress = useVaultProgress();
   const [, bump] = useState(0);
 
@@ -212,6 +216,66 @@ export function SettingsScreen() {
                 },
               ]);
             }}
+          />
+          <Line
+            icon="upload"
+            title={backupBusy === 'export' ? 'Собираю архив…' : 'Сохранить бэкап'}
+            sub="Архив всей папки Kept: отправь себе в облако или в Telegram"
+            onPress={async () => {
+              if (backupBusy) return;
+              setBackupBusy('export');
+              try {
+                const uri = await exportBackup();
+                await Sharing.shareAsync(uri, { mimeType: 'application/zip', dialogTitle: 'Бэкап Kept' });
+              } catch (e) {
+                log('error', 'Бэкап не собрался', e);
+                toast({ text: `Не получилось: ${errorMessage(e)}` });
+              } finally {
+                setBackupBusy(null);
+              }
+            }}
+          />
+          <Line
+            icon="download"
+            title={backupBusy === 'import' ? 'Добавляю из бэкапа…' : 'Добавить из бэкапа'}
+            sub="Выбери zip-архив. Что уже есть, Kept пропустит, ничего не заменит"
+            onPress={async () => {
+              if (backupBusy) return;
+              try {
+                const picked = await File.pickFileAsync({ mimeTypes: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream', '*/*'] } as never);
+                const p = picked as unknown as { canceled?: boolean; result?: File | File[] } | File | File[];
+                const file = Array.isArray(p) ? p[0] : p instanceof File ? p : p.canceled ? null : Array.isArray(p.result) ? p.result[0] : p.result ?? null;
+                if (!file) return;
+                setBackupBusy('import');
+                const r = await importBackup(file.uri);
+                toast({ text: `Добавлено карточек: ${r.cards}${r.skipped ? `, уже были: ${r.skipped}` : ''}` });
+              } catch (e) {
+                if (/cancel/i.test(errorMessage(e))) return;
+                log('error', 'Бэкап не добавился', e);
+                toast({ text: `Не получилось: ${errorMessage(e)}` });
+              } finally {
+                setBackupBusy(null);
+              }
+            }}
+          />
+          <Line
+            icon="trash"
+            title="Удалить всё"
+            sub="Карточки, сохранения и чат. Настройки останутся"
+            onPress={() =>
+              Alert.alert('Удалить всё?', 'Сотрутся все карточки, сохранения и чат — в приложении и в папке Kept. Вернуть можно только из бэкапа.', [
+                { text: 'Отмена', style: 'cancel' },
+                {
+                  text: 'Удалить всё',
+                  style: 'destructive',
+                  onPress: () =>
+                    Alert.alert('Точно?', 'Это нельзя отменить.', [
+                      { text: 'Нет', style: 'cancel' },
+                      { text: 'Да, удалить', style: 'destructive', onPress: () => void wipeAll().then(() => toast({ text: 'Всё удалено' })) },
+                    ]),
+                },
+              ])
+            }
           />
           <VaultIssues />
         </Section>

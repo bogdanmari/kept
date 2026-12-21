@@ -147,6 +147,7 @@ export type CardFile = {
   hidden: boolean;
   expires_at: string | null;
   archived_at: string | null;
+  trashed_at?: string | null;
   entity_ref: string | null;
   confidence: number | null;
   reminders: { at: string; done?: boolean; auto?: boolean }[];
@@ -164,6 +165,7 @@ export function renderCard(c: CardFile, lines: FieldLine[] = []): string {
     ['id', c.id],
     ['title', c.title],
     ['type', c.type],
+    ['category', c.type_label ?? null],
     ['summary', c.summary],
     ['date_start', c.date_start],
     ['date_end', c.date_end],
@@ -177,6 +179,7 @@ export function renderCard(c: CardFile, lines: FieldLine[] = []): string {
     ['hidden', c.hidden || null],
     ['expires_at', c.expires_at],
     ['archived_at', c.archived_at],
+    ['trashed_at', c.trashed_at ?? null],
     ['reminders', c.reminders],
     ['fields', c.props],
     ['entity_ref', c.entity_ref],
@@ -225,6 +228,7 @@ export function parseCard(text: string, fileName?: string): CardFile {
     id: str(head.id),
     title,
     type: str(head.type),
+    type_label: str(head.category),
     summary: str(head.summary),
     save: str(head.save),
     slot: Math.max(0, Math.round(num(head.slot) ?? 0)),
@@ -240,6 +244,7 @@ export function parseCard(text: string, fileName?: string): CardFile {
     hidden: bool(head.hidden),
     expires_at: str(head.expires_at),
     archived_at: str(head.archived_at),
+    trashed_at: str(head.trashed_at),
     entity_ref: str(head.entity_ref),
     confidence: num(head.confidence),
     reminders,

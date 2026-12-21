@@ -1,7 +1,9 @@
 // Проблемы с файлами папки Kept, которые нужно показать человеку (битый файл настроек, удалённый файл агента…).
 import { useEffect, useState } from 'react';
 
-export type VaultIssue = { id: string; text: string; action?: { label: string; run: () => void | Promise<void> } };
+export type IssueAction = { label: string; run: () => void | Promise<void>; danger?: boolean };
+/** Предупреждение о папке Kept. Показывается карточкой в карусели наверху главного экрана. */
+export type VaultIssue = { id: string; title?: string; text: string; actions?: IssueAction[]; dismissable?: boolean };
 
 let issues: VaultIssue[] = [];
 const subs = new Set<() => void>();

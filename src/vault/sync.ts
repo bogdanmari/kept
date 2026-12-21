@@ -1,20 +1,25 @@
-// Папка Kept → база: полная пересборка и подхват правок, сделанных в файлах руками.
-// Один плохой файл никогда не роняет приложение: битая карточка показывается как «файл повреждён»,
-// битый файл настроек — предупреждением, удалённый файл агента — встроенной инструкцией.
+// Папка Kept → база: полная пересборка и проверка папки при каждом открытии приложения.
+// Проверка дешёвая: у каждого файла сравнивается «отпечаток» (время изменения + размер). Только если он другой,
+// файл читается и сравнивается хеш текста; если и текст другой — файл перечитывается.
+// Правила: удалённая карточка исчезает; испорченная становится «не разобрана» с кнопкой «Обновить»;
+// удалённый чат — просто нет сообщений; файлы настроек и агентов Kept восстанавливает и предупреждает;
+// чужие файлы — предупреждение «Импортировать / Удалить»; папка Import разбирается как обычные сохранения.
 import { Directory, File } from 'expo-file-system';
 import * as Notifications from 'expo-notifications';
+import { Alert } from 'react-native';
 import { db, notifyChange, nowIso, setMeta, getMeta } from '../db';
 import { errorMessage, log } from '../db/log';
 import { ulid } from '../lib/ids';
 import { assembleCard, deleteCard } from '../cards';
 import { DATA_TYPE_IDS, invalidateFields, seedFields } from '../fields';
-import { invalidateTypes } from '../types';
+import { createType, invalidateTypes, typeExists } from '../types';
 import { restoreReminder, cancelAllFor } from '../reminders';
 import { AGENTS, applyAgent } from './agents';
 import { FormatError, parseAgent, parseCard, parseChat, parseSave, type CardFile } from './format';
+import { processImport } from './inbox';
 import { clearIssue, setIssue, setProgress } from './issues';
-import { cardSig, chatSig, dropState, getState, pauseMirror, putState, scheduleMirror } from './mirror';
-import { existsUri, internalRoot, mtimeOf, readText, Target, yieldUi, type Entry } from './target';
+import { cardSig, chatSig, dropState, getState, hash, mirrorIdle, pauseMirror, putState, scheduleMirror, setPrint, type VState } from './mirror';
+import { internalRoot, printOf, readText, removeUri, Target, yieldUi, type Entry } from './target';
 
 // ——— Карточка из файла ———
 
@@ -42,6 +47,14 @@ export async function importCard(cf: CardFile, resolve: Resolve): Promise<string
     props[k] = typeof v === 'string' && /^Saves\//.test(v) ? resolve(v) ?? v : v;
   }
   const card = { ...cf, props };
+  // Категории, которой нет в каталоге (карточку принесли из другой папки или бэкапа), заводим по подписи из файла
+  if (cf.type && !typeExists(cf.type)) {
+    try {
+      createType({ id: cf.type, label: cf.type_label || cf.type });
+    } catch (e) {
+      log('warn', `Не создана категория ${cf.type}`, e);
+    }
+  }
   const exists = d.getFirstSync<{ original_id: string }>('SELECT original_id FROM cards WHERE id = ?', id);
   const originalId = exists?.original_id ?? originalFor(cf.save, created);
   const state = cf.state === 'pending' ? 'pending' : 'ready';
@@ -63,6 +76,7 @@ export async function importCard(cf: CardFile, resolve: Resolve): Promise<string
   // Архив, избранное и «скрыто» — ещё и правками: переживут повторный разбор ИИ
   const keep: [string, unknown][] = [
     ['archived_at', cf.archived_at],
+    ['trashed_at', cf.trashed_at],
     ['favorite', cf.favorite ? 1 : null],
     ['hidden', cf.hidden ? 1 : null],
   ];
@@ -76,32 +90,8 @@ export async function importCard(cf: CardFile, resolve: Resolve): Promise<string
   return id;
 }
 
-/** Битый файл карточки: показываем его как карточку «файл повреждён» с исходным текстом. */
-export function importBroken(raw: string, fileName: string, reason: string, cardId?: string | null): string {
-  const d = db();
-  const now = nowIso();
-  const existing = cardId ? d.getFirstSync<{ id: string; props: string | null }>('SELECT id, props FROM cards WHERE id = ?', cardId) : null;
-  const extra = { broken_file: raw.slice(0, 20000), broken_reason: reason, broken_name: fileName };
-  if (existing) {
-    let props: Record<string, unknown> = {};
-    try {
-      props = JSON.parse(existing.props ?? '{}');
-    } catch {}
-    d.runSync("UPDATE cards SET state = 'error', error = ?, props = ?, updated_at = ? WHERE id = ?", `Файл повреждён: ${reason}`, JSON.stringify({ ...props, ...extra }), now, existing.id);
-    return existing.id;
-  }
-  const id = ulid();
-  const oid = ulid();
-  d.runSync(`INSERT INTO originals(id, kind, source_app, captured_at) VALUES (?, 'text', 'manual', ?)`, oid, now);
-  d.runSync(
-    `INSERT INTO cards(id, original_id, type, title, state, error, props, created_at, updated_at) VALUES (?,?,?,?, 'error', ?, ?, ?, ?)`,
-    id, oid, null, fileName.replace(/\.md$/i, ''), `Файл повреждён: ${reason}`, JSON.stringify(extra), now, now,
-  );
-  return id;
-}
-
 /** Строки чата из файла. */
-function importChatRows(rows: Record<string, unknown>[]) {
+export function importChatRows(rows: Record<string, unknown>[], keepExisting = false) {
   const cols = ['id', 'created_at', 'text', 'files', 'audio_path', 'kind', 'card_ids', 'question', 'answer', 'answer_ids', 'action', 'action_result', 'error', 'context', 'reply_to'];
   const d = db();
   for (const r of rows) {
@@ -110,75 +100,41 @@ function importChatRows(rows: Record<string, unknown>[]) {
       if (v === undefined || v === null) return c === 'files' || c === 'card_ids' || c === 'answer_ids' ? '[]' : c === 'kind' ? 'save' : null;
       return typeof v === 'string' || typeof v === 'number' ? v : JSON.stringify(v);
     });
-    d.runSync(`INSERT OR REPLACE INTO chat(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, ...(vals as (string | number | null)[]));
+    d.runSync(`INSERT OR ${keepExisting ? 'IGNORE' : 'REPLACE'} INTO chat(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, ...(vals as (string | number | null)[]));
   }
 }
+
+// ——— Отпечатки ———
+
+/** Текст файла, если он поменялся с прошлого раза; null — тот же (отпечаток или хеш совпал). */
+async function readIfChanged(st: VState | null, uri: string): Promise<string | null> {
+  if (!st) return readText(uri);
+  const p = printOf(uri);
+  if (st.mtime != null && p.mtime === st.mtime && (st.size == null || p.size == null || p.size === st.size)) return null;
+  const text = await readText(uri);
+  if (st.hash && hash(text) === st.hash) {
+    // Файл тронули, но текст тот же (скопировали, синхронизировали): запоминаем новый отпечаток
+    setPrint(st.key, p.mtime, p.size);
+    return null;
+  }
+  return text;
+}
+
+function remember(key: string, sig: string | null, e: Entry, text: string | null) {
+  const p = printOf(e.uri);
+  putState(key, sig, e.name, e.uri, p.mtime, text != null ? hash(text) : null, p.size);
+}
+
+/** Служебные файлы телефона и компьютера — не чужие. */
+function ignorable(name: string) {
+  return name.startsWith('.') || /^(desktop\.ini|thumbs\.db)$/i.test(name);
+}
+
+type Foreign = Entry & { rel: string };
 
 // ——— Настройки ———
 
 type SettingsKind = 'categories' | 'fields' | 'spaces' | 'rules';
-
-function issueFor(kind: SettingsKind, name: string, reason: string, restore: () => void) {
-  setIssue({
-    id: `settings:${kind}`,
-    text: `Файл настроек ${name} повреждён (${reason}). Работают ${kind === 'categories' || kind === 'fields' ? 'последние рабочие' : 'обычные'} настройки.`,
-    action: { label: 'Вернуть рабочую версию', run: restore },
-  });
-}
-
-function restoreSettings(kind: SettingsKind) {
-  clearIssue(`settings:${kind}`);
-  dropState(`settings:${kind}`);
-  scheduleMirror(300);
-}
-
-/** Применяет файл настроек. Ошибка формата → предупреждение, база не трогается. */
-function applySettings(kind: SettingsKind, name: string, text: string): boolean {
-  let j: Record<string, unknown>;
-  try {
-    j = JSON.parse(text);
-    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new FormatError('ожидался объект { … }');
-    const d = db();
-    if (kind === 'categories') {
-      const list = j.categories;
-      if (!Array.isArray(list)) throw new FormatError('нет списка categories');
-      const rows = list.map((c, i) => {
-        if (!c || typeof c.id !== 'string' || typeof c.label !== 'string') throw new FormatError(`категория №${i + 1} без id или label`);
-        const fields = Array.isArray(c.fields) ? c.fields.filter((f: { key?: unknown }) => f && typeof f.key === 'string').map((f: { key: string; label?: unknown }) => ({ key: f.key, label: typeof f.label === 'string' ? f.label : f.key })) : [];
-        return [c.id, c.label, typeof c.plural === 'string' ? c.plural : c.label, typeof c.icon === 'string' ? c.icon : 'tag', typeof c.color === 'string' ? c.color : '#5E7A5A', JSON.stringify(fields), c.has_place ? 1 : 0];
-      });
-      d.withTransactionSync(() => {
-        d.runSync('DELETE FROM card_types');
-        for (const r of rows) d.runSync(`INSERT OR REPLACE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,'card',?,?,0,?)`, ...r, nowIso());
-      });
-      invalidateTypes();
-    } else if (kind === 'fields') {
-      const list = j.fields;
-      if (!Array.isArray(list)) throw new FormatError('нет списка fields');
-      const rows = list.map((f, i) => {
-        if (!f || typeof f.id !== 'string' || typeof f.label !== 'string') throw new FormatError(`поле №${i + 1} без id или label`);
-        if (!DATA_TYPE_IDS.includes(f.dtype)) throw new FormatError(`у поля «${f.label}» непонятный dtype «${String(f.dtype)}»`);
-        return [f.id, f.label, f.dtype, JSON.stringify(Array.isArray(f.synonyms) ? f.synonyms.map(String) : []), typeof f.hint === 'string' ? f.hint : null, Array.isArray(f.options) ? JSON.stringify(f.options.map(String)) : null, typeof f.unit === 'string' ? f.unit : null, typeof f.display === 'string' ? f.display : null];
-      });
-      d.withTransactionSync(() => {
-        d.runSync('DELETE FROM fields');
-        for (const r of rows) d.runSync('INSERT OR REPLACE INTO fields(id, label, dtype, synonyms, hint, options, unit, display, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)', ...r, nowIso());
-      });
-      invalidateFields();
-    } else if (kind === 'spaces') {
-      if (!Array.isArray(j.spaces)) throw new FormatError('нет списка spaces');
-    } else if (kind === 'rules') {
-      if (j.storage !== undefined && !Array.isArray(j.storage)) throw new FormatError('storage должен быть списком');
-    }
-    clearIssue(`settings:${kind}`);
-    return true;
-  } catch (e) {
-    const reason = e instanceof FormatError ? e.message : e instanceof SyntaxError ? 'ошибка в JSON' : errorMessage(e);
-    log('warn', `Битый файл настроек ${name}`, reason);
-    issueFor(kind, name, reason, () => restoreSettings(kind));
-    return false;
-  }
-}
 
 const SETTINGS: [SettingsKind, string][] = [
   ['categories', 'categories.json'],
@@ -187,42 +143,164 @@ const SETTINGS: [SettingsKind, string][] = [
   ['rules', 'rules.json'],
 ];
 
-// ——— Агенты ———
+function warn(id: string, title: string, text: string) {
+  setIssue({ id, title, text, dismissable: true });
+}
 
-async function loadAgents(t: Target) {
-  const files = t.list('Settings/agents');
-  for (const a of AGENTS) {
-    const key = `agent:${a.id}`;
-    const e = files.get(a.file);
+/** Проверяет и применяет файл настроек. Бросает FormatError с понятной причиной. */
+function applySettings(kind: SettingsKind, text: string) {
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new FormatError('ошибка в JSON');
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new FormatError('ожидался объект { … }');
+  const d = db();
+  if (kind === 'categories') {
+    const list = j.categories;
+    if (!Array.isArray(list)) throw new FormatError('нет списка categories');
+    const rows = list.map((c, i) => {
+      if (!c || typeof c.id !== 'string' || typeof c.label !== 'string') throw new FormatError(`категория №${i + 1} без id или label`);
+      const fields = Array.isArray(c.fields) ? c.fields.filter((f: { key?: unknown }) => f && typeof f.key === 'string').map((f: { key: string; label?: unknown }) => ({ key: f.key, label: typeof f.label === 'string' ? f.label : f.key })) : [];
+      return [c.id, c.label, typeof c.plural === 'string' ? c.plural : c.label, typeof c.icon === 'string' ? c.icon : 'tag', typeof c.color === 'string' ? c.color : '#5E7A5A', JSON.stringify(fields), c.has_place ? 1 : 0];
+    });
+    d.withTransactionSync(() => {
+      d.runSync('DELETE FROM card_types');
+      for (const r of rows) d.runSync(`INSERT OR REPLACE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,'card',?,?,0,?)`, ...r, nowIso());
+    });
+    invalidateTypes();
+  } else if (kind === 'fields') {
+    const list = j.fields;
+    if (!Array.isArray(list)) throw new FormatError('нет списка fields');
+    const rows = list.map((f, i) => {
+      if (!f || typeof f.id !== 'string' || typeof f.label !== 'string') throw new FormatError(`поле №${i + 1} без id или label`);
+      if (!DATA_TYPE_IDS.includes(f.dtype)) throw new FormatError(`у поля «${f.label}» непонятный dtype «${String(f.dtype)}»`);
+      return [f.id, f.label, f.dtype, JSON.stringify(Array.isArray(f.synonyms) ? f.synonyms.map(String) : []), typeof f.hint === 'string' ? f.hint : null, Array.isArray(f.options) ? JSON.stringify(f.options.map(String)) : null, typeof f.unit === 'string' ? f.unit : null, typeof f.display === 'string' ? f.display : null];
+    });
+    d.withTransactionSync(() => {
+      d.runSync('DELETE FROM fields');
+      for (const r of rows) d.runSync('INSERT OR REPLACE INTO fields(id, label, dtype, synonyms, hint, options, unit, display, builtin, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)', ...r, nowIso());
+    });
+    invalidateFields();
+  } else if (kind === 'spaces') {
+    if (!Array.isArray(j.spaces)) throw new FormatError('нет списка spaces');
+  } else if (kind === 'rules') {
+    if (j.storage !== undefined && !Array.isArray(j.storage)) throw new FormatError('storage должен быть списком');
+  }
+}
+
+/** Файл настроек в папке поменялся (или его ещё не знали). Возвращает true, если каталог в базе изменился. */
+function settingsChanged(kind: SettingsKind, name: string, e: Entry, text: string, known: boolean): boolean {
+  const key = `settings:${kind}`;
+  const restore = () => {
+    // Файл убираем: Kept запишет правильный (из каталога или заводской)
+    removeUri(e.uri);
+    dropState(key);
+  };
+  if (kind === 'spaces') {
+    // Своих пространств пока нет: любая правка — назад к заводским
+    let valid = false;
+    try {
+      applySettings(kind, text);
+      valid = true;
+    } catch {}
+    if (valid && !known) remember(key, 'from-folder', e, text);
+    else restore();
+    return false;
+  }
+  try {
+    applySettings(kind, text);
+    remember(key, 'from-folder', e, text);
+    clearIssue(key);
+    return kind === 'categories' || kind === 'fields';
+  } catch (err) {
+    const reason = err instanceof FormatError ? err.message : errorMessage(err);
+    log('warn', `Битый файл настроек ${name}`, reason);
+    restore();
+    if (kind === 'rules') warn(key, 'Правила хранения сброшены', `В файле ${name} ошибка (${reason}). Kept записал его заново, пустым: хранятся все оригиналы.`);
+    else warn(key, `Файл ${name} восстановлен`, `В файле ошибка (${reason}), твои изменения не применены. Kept записал его заново из своего каталога.`);
+    if (kind === 'fields' && !allFieldsCount()) seedFields();
+    return false;
+  }
+}
+
+function allFieldsCount(): number {
+  return db().getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM fields')?.n ?? 0;
+}
+
+async function scanSettings(t: Target, foreign: Foreign[]): Promise<boolean> {
+  let changed = false;
+  const dir = t.list('Settings');
+  const names = new Set(SETTINGS.map(([, n]) => n));
+  for (const e of dir.values()) {
+    if (e.name === 'agents' && e.dir) continue;
+    if (!names.has(e.name) && !ignorable(e.name)) foreign.push({ ...e, rel: `Settings/${e.name}` });
+  }
+  for (const [kind, name] of SETTINGS) {
+    const key = `settings:${kind}`;
+    const st = getState(key);
+    const e = dir.get(name) ?? (st?.name ? dir.get(st.name) : undefined);
     if (!e) {
-      applyAgent(a.id, null);
-      if (getState(key)) {
-        // Файл писали, а теперь его нет: человек удалил — работаем по встроенной инструкции
-        setIssue({
-          id: key,
-          text: `Файл агента «${a.title}» (${a.file}) удалён. Работает встроенная инструкция.`,
-          action: {
-            label: 'Восстановить файл',
-            run: () => {
-              clearIssue(key);
-              dropState(key);
-              scheduleMirror(300);
-            },
-          },
-        });
+      if (st) {
+        // Файл удалили: Kept допишет его заново
+        dropState(key);
+        if (kind === 'categories' || kind === 'fields') warn(key, `Файл ${name} восстановлен`, 'Его удалили из папки Kept. Kept записал его заново из своего каталога.');
+        else if (kind === 'rules') warn(key, 'Правила хранения сброшены', `Файл ${name} удалили. Kept записал его заново, пустым: хранятся все оригиналы.`);
       }
       continue;
     }
-    clearIssue(key);
     try {
-      const text = parseAgent(await readText(e.uri));
-      applyAgent(a.id, text && text !== a.builtin.trim() ? text : null);
-      if (!getState(key)) putState(key, 'from-folder', a.file, e.uri, mtimeOf(e.uri));
+      const text = await readIfChanged(st, e.uri);
+      if (text != null && settingsChanged(kind, name, e, text, !!st)) changed = true;
     } catch (err) {
+      log('warn', `Не прочитан ${name}`, err);
+    }
+    await yieldUi();
+  }
+  return changed;
+}
+
+// ——— Агенты ———
+
+let agentsLoaded = false;
+
+/** Инструкции агентов. При первом проходе за запуск читаются все файлы (инструкции живут в памяти). */
+async function scanAgents(t: Target, foreign: Foreign[], loadAll: boolean) {
+  const files = t.list('Settings/agents');
+  const names = new Set(AGENTS.map((a) => a.file));
+  for (const e of files.values()) if (!names.has(e.name) && !ignorable(e.name)) foreign.push({ ...e, rel: `Settings/agents/${e.name}` });
+  for (const a of AGENTS) {
+    const key = `agent:${a.id}`;
+    const st = getState(key);
+    const e = files.get(a.file);
+    const restore = (why: string) => {
       applyAgent(a.id, null);
+      if (e) removeUri(e.uri);
+      dropState(key);
+      warn(key, `Агент «${a.title}» восстановлен`, `${why} Kept вернул заводскую инструкцию и записал файл ${a.file} заново.`);
+    };
+    if (!e) {
+      applyAgent(a.id, null);
+      if (st) restore('Его файл удалили из папки.');
+      continue;
+    }
+    try {
+      const text = loadAll || !st ? await readText(e.uri) : await readIfChanged(st, e.uri);
+      if (text == null) continue;
+      const prompt = parseAgent(text);
+      if (!prompt) {
+        restore('Его файл оказался пустым.');
+        continue;
+      }
+      applyAgent(a.id, prompt !== a.builtin.trim() ? prompt : null);
+      remember(key, 'from-folder', e, text);
+    } catch (err) {
       log('warn', `Не прочитан файл агента ${a.file}`, err);
+      restore('Его файл не читается.');
     }
   }
+  agentsLoaded = true;
 }
 
 // ——— Полная пересборка ———
@@ -233,37 +311,36 @@ export function vaultBusy() {
   return busy;
 }
 
-async function readCardsDir(t: Target, resolve: Resolve, onEach: (i: number, n: number) => void): Promise<{ ok: number; broken: number }> {
-  const entries = [...t.list('Cards').values()].filter((e) => !e.dir && /\.md$/i.test(e.name));
+async function readCardsDir(t: Target, resolve: Resolve, foreign: Foreign[], onEach: (i: number, n: number) => void): Promise<number> {
+  const entries = [...t.list('Cards').values()].filter((e) => !ignorable(e.name));
   let ok = 0;
-  let broken = 0;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    let raw = '';
     try {
-      raw = await readText(e.uri);
+      if (e.dir || !/\.md$/i.test(e.name)) throw new FormatError('не карточка');
+      const raw = await readText(e.uri);
       const cf = parseCard(raw, e.name);
       const id = await importCard(cf, resolve);
-      putState(`card:${id}`, cardSig(id), e.name, e.uri, mtimeOf(e.uri));
+      remember(`card:${id}`, cardSig(id), e, raw);
       ok++;
-    } catch (err) {
-      const reason = err instanceof FormatError ? err.message : errorMessage(err);
-      const id = importBroken(raw, e.name, reason);
-      putState(`card:${id}`, cardSig(id), e.name, e.uri, mtimeOf(e.uri));
-      broken++;
+    } catch {
+      // Неизвестно, чья это карточка: покажем как чужой файл (импортировать или удалить)
+      foreign.push({ ...e, rel: `Cards/${e.name}` });
     }
     onEach(i + 1, entries.length);
     if (i % 5 === 4) await yieldUi(8);
   }
-  return { ok, broken };
+  return ok;
 }
 
-/** Собирает базу заново из папки Kept. Возвращает, сколько карточек прочитано и сколько файлов битых. */
+/** Собирает базу заново из папки Kept. Возвращает, сколько карточек прочитано и сколько файлов непонятных. */
 export async function rebuildFromFolder(): Promise<{ cards: number; broken: number; saves: number }> {
   if (busy) throw new Error('Уже идёт пересборка');
   busy = true;
   pauseMirror(true);
+  await mirrorIdle();
   const d = db();
+  const foreign: Foreign[] = [];
   try {
     const t = Target.current();
     setProgress({ text: 'Читаю папку…', done: 0, total: 0 });
@@ -275,24 +352,10 @@ export async function rebuildFromFolder(): Promise<{ cards: number; broken: numb
     invalidateFields();
     setMeta('vault_target', t.id);
 
-    // Настройки
-    const settingsDir = t.list('Settings');
-    for (const [kind, name] of SETTINGS) {
-      const e = settingsDir.get(name);
-      if (!e) {
-        if (kind === 'fields') seedFields();
-        continue;
-      }
-      try {
-        const text = await readText(e.uri);
-        if (applySettings(kind, name, text)) putState(`settings:${kind}`, 'from-folder', name, e.uri, mtimeOf(e.uri));
-        else if (kind === 'fields') seedFields();
-      } catch (err) {
-        log('warn', `Не прочитан ${name}`, err);
-        if (kind === 'fields') seedFields();
-      }
-    }
-    await loadAgents(t);
+    // Настройки и агенты
+    await scanSettings(t, foreign);
+    if (!allFieldsCount()) seedFields();
+    await scanAgents(t, foreign, true);
 
     // Сохранения
     let saves = 0;
@@ -334,23 +397,25 @@ export async function rebuildFromFolder(): Promise<{ cards: number; broken: numb
       const inside = files.get(dir) ?? t.list(dir);
       return inside.get(parts[parts.length - 1])?.uri ?? null;
     };
-    const r = await readCardsDir(t, resolve, (done, total) => setProgress({ text: 'Карточки', done, total }));
+    const ok = await readCardsDir(t, resolve, foreign, (done, total) => setProgress({ text: 'Карточки', done, total }));
 
     // Чат
     for (const e of t.list('Chat').values()) {
       if (e.dir || !/^\d{4}-\d{2}\.md$/.test(e.name)) continue;
       try {
-        importChatRows(parseChat(await readText(e.uri)));
+        const raw = await readText(e.uri);
+        importChatRows(parseChat(raw));
         const m = e.name.slice(0, 7);
-        putState(`chat:${m}`, chatSig(m), e.name, e.uri, mtimeOf(e.uri));
+        remember(`chat:${m}`, chatSig(m), e, raw);
       } catch (err) {
         log('warn', `Чат не прочитан: ${e.name}`, errorMessage(err));
       }
       await yieldUi(8);
     }
-    log('info', `Собрано из папки: карточек ${r.ok}, битых ${r.broken}, сохранений ${saves}`);
-    console.log(`[vault] rebuild cards=${r.ok} broken=${r.broken} saves=${saves}`);
-    return { cards: r.ok, broken: r.broken, saves };
+    if (t.kind === 'saf') reportForeign(t, foreign);
+    log('info', `Собрано из папки: карточек ${ok}, непонятных файлов ${foreign.length}, сохранений ${saves}`);
+    console.log(`[vault] rebuild cards=${ok} foreign=${foreign.length} saves=${saves}`);
+    return { cards: ok, broken: foreign.length, saves };
   } finally {
     setProgress(null);
     busy = false;
@@ -368,90 +433,222 @@ export function folderCardCount(t: Target = Target.current()): number {
   }
 }
 
-// ——— Правки в папке, сделанные снаружи ———
+// ——— Чужие файлы ———
+
+const ROOT = new Set(['Saves', 'Cards', 'Chat', 'Settings', 'Import']);
+
+function reportForeign(t: Target, list: Foreign[]) {
+  if (!list.length) {
+    clearIssue('foreign');
+    return;
+  }
+  const names = list.slice(0, 3).map((f) => `«${f.rel}»`).join(', ') + (list.length > 3 ? ` и ещё ${list.length - 3}` : '');
+  setIssue({
+    id: 'foreign',
+    title: list.length === 1 ? 'Чужой файл в папке Kept' : `Чужие файлы в папке Kept: ${list.length}`,
+    text: `Kept не знает, что это: ${names}. «Импортировать» — разберу как новые сохранения. Дальше просто клади такие файлы в папку Kept/Import.`,
+    actions: [
+      {
+        label: 'Импортировать',
+        run: async () => {
+          clearIssue('foreign');
+          for (const f of list) {
+            try {
+              await t.moveInto('Import', f.uri, f.name, f.dir);
+            } catch (e) {
+              log('warn', `Не перенёсся в Import: ${f.rel}`, e);
+            }
+          }
+          await processImport();
+        },
+      },
+      {
+        label: 'Удалить',
+        danger: true,
+        run: () =>
+          Alert.alert(list.length === 1 ? 'Удалить файл?' : `Удалить файлы (${list.length})?`, `${names}\nОни сотрутся из папки Kept насовсем.`, [
+            { text: 'Отмена', style: 'cancel' },
+            {
+              text: 'Удалить',
+              style: 'destructive',
+              onPress: () => {
+                for (const f of list) removeUri(f.uri);
+                clearIssue('foreign');
+              },
+            },
+          ]),
+      },
+    ],
+  });
+}
+
+// ——— Проверка папки при открытии ———
 
 let lastScan = 0;
 
-/** Перечитывает файлы, которые поменяли руками, и замечает удалённые. Идёт кусками, экран не держит. */
+function resolverFor(t: Target): Resolve {
+  return (rel) => (t.kind === 'internal' ? new File(internalRoot(), ...rel.split('/')).uri : null);
+}
+
+function markBroken(id: string, reason: string) {
+  db().runSync(
+    "UPDATE cards SET state = 'error', error = ?, updated_at = ? WHERE id = ?",
+    `Файл карточки испорчен (${reason}). Нажми «Обновить» — Kept разберёт запись заново из сохранения.`,
+    nowIso(),
+    id,
+  );
+}
+
+async function scanCards(t: Target, foreign: Foreign[]): Promise<boolean> {
+  let changed = false;
+  const listing = t.list('Cards');
+  const known = db().getAllSync<VState>("SELECT * FROM vault_state WHERE key LIKE 'card:%'");
+  const byName = new Map<string, VState>();
+  for (const k of known) if (k.name) byName.set(k.name, k);
+  const missing: VState[] = [];
+  for (const k of known) if (!k.name || !listing.has(k.name)) missing.push(k);
+  const resolve = resolverFor(t);
+  let i = 0;
+  for (const e of listing.values()) {
+    if (++i % 20 === 0) await yieldUi(8);
+    if (ignorable(e.name)) continue;
+    const st = byName.get(e.name);
+    if (!st) {
+      // Незнакомый файл. Если это карточка, чей файл переименовали, — берём; иначе чужой.
+      let adopted = false;
+      if (!e.dir && /\.md$/i.test(e.name)) {
+        try {
+          const raw = await readText(e.uri);
+          const cf = parseCard(raw, e.name);
+          const lost = cf.id ? missing.findIndex((m) => m.key === `card:${cf.id}`) : -1;
+          if (lost >= 0) {
+            const id = await importCard(cf, resolve);
+            remember(`card:${id}`, cardSig(id), e, raw);
+            missing.splice(lost, 1);
+            adopted = changed = true;
+          }
+        } catch {}
+      }
+      if (!adopted) foreign.push({ ...e, rel: `Cards/${e.name}` });
+      continue;
+    }
+    const id = st.key.slice(5);
+    let raw: string | null = null;
+    try {
+      raw = await readIfChanged(st, e.uri);
+      if (raw == null) continue;
+      const cf = parseCard(raw, e.name);
+      await importCard({ ...cf, id }, resolve);
+      remember(st.key, cardSig(id), e, raw);
+      console.log(`[vault] re-read hand-edited ${e.name}`);
+    } catch (err) {
+      const reason = err instanceof FormatError ? err.message : errorMessage(err);
+      markBroken(id, reason);
+      remember(st.key, 'broken', e, raw);
+      console.log(`[vault] broken card file ${e.name}: ${reason}`);
+    }
+    changed = true;
+  }
+  console.log(`[vault] scan cards known=${known.length} missing=${missing.length} changed=${changed}`);
+  if (missing.length) {
+    // Файл карточки удалили — карточка исчезает. Но если пропало слишком много сразу,
+    // скорее всего, папка недоступна: ничего не трогаем.
+    if (missing.length <= Math.max(3, Math.floor(known.length * 0.3))) {
+      for (const k of missing) {
+        const id = k.key.slice(5);
+        await cancelAllFor(id);
+        deleteCard(id);
+        dropState(k.key);
+      }
+      clearIssue('cards-missing');
+      changed = true;
+      log('info', `Удалены карточки, чьи файлы убрали из папки: ${missing.length}`);
+    } else {
+      setIssue({ id: 'cards-missing', title: 'Пропали карточки', text: `В папке Kept не нашлось ${missing.length} карточек. Папка отключена или переименована? Ничего не удаляю.` });
+    }
+  } else clearIssue('cards-missing');
+  return changed;
+}
+
+async function scanChat(t: Target, foreign: Foreign[]): Promise<boolean> {
+  let changed = false;
+  const listing = t.list('Chat');
+  const known = db().getAllSync<VState>("SELECT * FROM vault_state WHERE key LIKE 'chat:%'");
+  const names = new Set(known.map((k) => k.name));
+  for (const k of known) {
+    if (k.name && listing.has(k.name)) continue;
+    // Чат за месяц удалили: сообщений просто нет
+    db().runSync('DELETE FROM chat WHERE substr(created_at, 1, 7) = ?', k.key.slice(5));
+    dropState(k.key);
+    changed = true;
+  }
+  for (const e of listing.values()) {
+    if (ignorable(e.name) || names.has(e.name)) continue;
+    if (!e.dir && /^\d{4}-\d{2}\.md$/.test(e.name)) {
+      // Файл чата, которого база не знает (например, вернули из копии): добавляем сообщения
+      try {
+        const raw = await readText(e.uri);
+        importChatRows(parseChat(raw), true);
+        const m = e.name.slice(0, 7);
+        remember(`chat:${m}`, chatSig(m), e, raw);
+        changed = true;
+        continue;
+      } catch {}
+    }
+    foreign.push({ ...e, rel: `Chat/${e.name}` });
+  }
+  return changed;
+}
+
+async function scanSaves(t: Target, foreign: Foreign[]) {
+  const known = new Set<string>();
+  for (const r of db().getAllSync<{ dir: string; name: string | null }>("SELECT o.dir, v.name FROM originals o LEFT JOIN vault_state v ON v.key = 'save:' || o.id WHERE o.dir IS NOT NULL")) {
+    known.add(r.dir);
+    if (r.name) known.add(`${r.dir.split('/').slice(0, -1).join('/')}/${r.name}`);
+  }
+  for (const m of t.list('Saves').values()) {
+    if (ignorable(m.name)) continue;
+    if (!m.dir || !/^\d{4}-\d{2}$/.test(m.name)) {
+      foreign.push({ ...m, rel: `Saves/${m.name}` });
+      continue;
+    }
+    for (const s of t.list(`Saves/${m.name}`).values()) {
+      const rel = `Saves/${m.name}/${s.name}`;
+      if (!ignorable(s.name) && !known.has(rel)) foreign.push({ ...s, rel });
+    }
+    await yieldUi(8);
+  }
+}
+
+/** Проверяет папку Kept: правки руками, удалённые и чужие файлы, папку Import. Идёт кусками, экран не держит. */
 export async function scanFolder(force = false): Promise<void> {
-  if (busy || (!force && Date.now() - lastScan < 120_000)) return;
+  if (busy || (!force && Date.now() - lastScan < 30_000)) return;
   lastScan = Date.now();
   const t = Target.current();
   if (getMeta('vault_target') !== t.id) {
     // Папка новая для этой базы: проверять нечего, но свои инструкции агентов в ней могут быть
-    await loadAgents(t).catch(() => {});
+    await scanAgents(t, [], true).catch(() => {});
     return;
   }
   busy = true;
   pauseMirror(true);
+  await mirrorIdle();
   let changed = false;
+  const foreign: Foreign[] = [];
+  const started = Date.now();
   try {
-    // Настройки
-    for (const [kind, name] of SETTINGS) {
-      const st = getState(`settings:${kind}`);
-      if (!st?.uri) continue;
-      if (!existsUri(st.uri)) {
-        // Файл удалили: допишем заново из базы
-        dropState(`settings:${kind}`);
-        clearIssue(`settings:${kind}`);
-        continue;
-      }
-      const m = mtimeOf(st.uri);
-      if (m && st.mtime && m === st.mtime) continue;
-      try {
-        if (applySettings(kind, name, await readText(st.uri))) {
-          putState(`settings:${kind}`, 'from-folder', st.name, st.uri, m);
-          changed = true;
-        }
-        // Битый файл: mtime не запоминаем, чтобы предупреждение показывалось при каждом запуске, пока файл не починят
-      } catch (err) {
-        log('warn', `Не прочитан ${name}`, err);
-      }
-      await yieldUi();
+    if (t.kind === 'saf') {
+      for (const e of t.list('').values()) if (!ROOT.has(e.name) && !ignorable(e.name)) foreign.push({ ...e, rel: e.name });
     }
-    await loadAgents(t);
-
-    // Карточки
-    const known = db().getAllSync<{ key: string; uri: string | null; mtime: number | null; name: string | null }>("SELECT key, uri, mtime, name FROM vault_state WHERE key LIKE 'card:%' AND uri IS NOT NULL");
-    const missing: string[] = [];
-    for (let i = 0; i < known.length; i++) {
-      const k = known[i];
-      const id = k.key.slice(5);
-      if (!existsUri(k.uri!)) missing.push(id);
-      else {
-        const m = mtimeOf(k.uri!);
-        if (m && k.mtime && m !== k.mtime) {
-          let raw = '';
-          try {
-            raw = await readText(k.uri!);
-            const cf = parseCard(raw, k.name ?? undefined);
-            await importCard({ ...cf, id }, (rel) => (t.kind === 'internal' ? new File(internalRoot(), ...rel.split('/')).uri : null));
-          } catch (err) {
-            importBroken(raw, k.name ?? 'карточка.md', err instanceof FormatError ? err.message : errorMessage(err), id);
-          }
-          putState(k.key, cardSig(id), k.name, k.uri, m);
-          changed = true;
-          console.log(`[vault] re-read hand-edited ${k.name}`);
-        }
-      }
-      if (i % 20 === 19) await yieldUi(8);
+    if (await scanSettings(t, foreign)) changed = true;
+    await scanAgents(t, foreign, !agentsLoaded);
+    if (await scanCards(t, foreign)) changed = true;
+    if (await scanChat(t, foreign)) changed = true;
+    if (t.kind === 'saf') {
+      await scanSaves(t, foreign);
+      reportForeign(t, foreign);
     }
-    console.log(`[vault] scan known=${known.length} missing=${missing.length} changed=${changed}`);
-    if (missing.length) {
-      // Файл карточки удалили в папке — удаляем карточку. Но если пропало слишком много сразу,
-      // скорее всего, папка недоступна: ничего не трогаем.
-      if (missing.length <= Math.max(3, Math.floor(known.length * 0.3))) {
-        for (const id of missing) {
-          await cancelAllFor(id);
-          deleteCard(id);
-          dropState(`card:${id}`);
-        }
-        changed = true;
-        log('info', `Удалены карточки, чьи файлы убрали из папки: ${missing.length}`);
-      } else {
-        setIssue({ id: 'cards-missing', text: `В папке Kept не нашлось ${missing.length} карточек. Папка отключена или переименована? Ничего не удаляю.` });
-      }
-    } else clearIssue('cards-missing');
+    console.log(`[vault] scan done in ${Date.now() - started} ms foreign=${foreign.length}`);
   } catch (e) {
     log('warn', 'Папка Kept не проверилась', e);
   } finally {
@@ -459,6 +656,7 @@ export async function scanFolder(force = false): Promise<void> {
     pauseMirror(false);
     if (changed) notifyChange();
   }
+  if (t.kind === 'saf') await processImport().catch((e) => log('warn', 'Import не разобран', e));
 }
 
 /** Лишняя проверка, что внутренняя папка есть. */

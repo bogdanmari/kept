@@ -8,20 +8,29 @@ import { allFields, valueText, isEmptyValue } from '../fields';
 import { allTypes, getType, typeFields } from '../types';
 import { AGENTS } from './agents';
 import { renderAgent, renderCard, renderChat, renderSave, safeName, type CardFile, type ChatRow } from './format';
-import { hasIssue } from './issues';
 import { Directory, File } from 'expo-file-system';
 import { internalRoot, nameOfUri, relOf, removeUri, Target, yieldUi } from './target';
 
 // ——— Состояние: что уже лежит в папке ———
 
-export type VState = { key: string; sig: string | null; name: string | null; uri: string | null; mtime: number | null };
+export type VState = { key: string; sig: string | null; name: string | null; uri: string | null; mtime: number | null; size: number | null; hash: string | null };
 
 export function getState(key: string): VState | null {
   return db().getFirstSync<VState>('SELECT * FROM vault_state WHERE key = ?', key);
 }
 
-export function putState(key: string, sig: string | null, name: string | null, uri: string | null, mtime: number | null) {
-  db().runSync('INSERT OR REPLACE INTO vault_state(key, sig, name, uri, mtime) VALUES (?,?,?,?,?)', key, sig, name, uri, mtime);
+/** Запоминает, что лежит в папке. mtime + size — «отпечаток» файла: если он тот же, файл не читаем. hash — хеш текста. */
+export function putState(key: string, sig: string | null, name: string | null, uri: string | null, mtime: number | null, hash: string | null = null, size: number | null = null) {
+  db().runSync('INSERT OR REPLACE INTO vault_state(key, sig, name, uri, mtime, size, hash) VALUES (?,?,?,?,?,?,?)', key, sig, name, uri, mtime, size, hash);
+}
+
+/** Тот же отпечаток файла, без чтения и хеша. */
+export function setPrint(key: string, mtime: number | null, size: number | null) {
+  db().runSync('UPDATE vault_state SET mtime = ?, size = ? WHERE key = ?', mtime, size, key);
+}
+
+export function setSig(key: string, sig: string | null) {
+  db().runSync('UPDATE vault_state SET sig = ? WHERE key = ?', sig, key);
 }
 
 export function dropState(key: string) {
@@ -41,7 +50,7 @@ export function chatSig(month: string): string | null {
   return db().getFirstSync<{ s: string }>(`SELECT ${CHAT_SIG_SQL} s FROM chat WHERE substr(created_at, 1, 7) = ?`, month)?.s ?? null;
 }
 
-function hash(s: string): string {
+export function hash(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return `${s.length}:${(h >>> 0).toString(36)}`;
@@ -81,10 +90,11 @@ export function cardFileOf(r: CardRow): CardFile {
     hidden: !!c.hidden,
     expires_at: c.expires_at,
     archived_at: c.archived_at,
+    trashed_at: c.trashed_at,
     entity_ref: c.entity_ref,
     confidence: c.confidence,
     reminders,
-    state: c.state === 'error' && c.props.broken_file ? 'broken' : c.state,
+    state: c.state,
     created: c.created_at,
     updated: c.updated_at,
     props,
@@ -164,6 +174,11 @@ export function pauseMirror(p: boolean) {
   if (!p) scheduleMirror(500);
 }
 
+/** Ждёт, пока текущая запись в папку закончится (проверка папки не должна видеть полузаписанный файл). */
+export async function mirrorIdle(): Promise<void> {
+  for (let i = 0; running && i < 600; i++) await yieldUi(100);
+}
+
 export function scheduleMirror(delay = 1500) {
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
@@ -216,26 +231,29 @@ async function step<T>(what: string, fn: () => Promise<T>): Promise<T | null> {
 
 async function mirrorPass(t: Target) {
   const d = db();
+  // Папка Import: сюда человек кидает файлы, Kept разбирает их при открытии
+  if (t.kind === 'saf' && !t.findDir('Import')) await step('Import', async () => void t.dir('Import'));
 
-  // Настройки и агенты
+  // Настройки и агенты. categories/fields — из базы (это каталог Kept); spaces, rules и агенты — заводские,
+  // пишутся, только если файла нет (проверка папки сбрасывает состояние, когда файл надо вернуть).
   for (const f of settingsFiles()) {
     if (paused) return;
-    if (hasIssue(f.key)) continue; // человек правил файл и сломал его: не затираем, пока не починит
     const sig = hash(f.text);
     const st = getState(f.key);
-    if (st?.sig === sig) continue;
+    const fromDb = f.key === 'settings:categories' || f.key === 'settings:fields';
+    if (fromDb ? st?.sig === sig : st) continue;
     await step(f.name, async () => {
       const w = await t.writeText('Settings', f.name, f.text, st?.uri, 'application/json');
-      putState(f.key, sig, w.name, w.uri, w.mtime);
+      putState(f.key, sig, w.name, w.uri, w.mtime, sig, w.size);
     });
   }
   for (const a of AGENTS) {
     const key = `agent:${a.id}`;
-    if (getState(key) || hasIssue(key)) continue;
+    if (getState(key)) continue;
     const text = renderAgent(a.title, a.builtin);
     await step(a.file, async () => {
       const w = await t.writeText('Settings/agents', a.file, text, null);
-      putState(key, hash(text), w.name, w.uri, w.mtime);
+      putState(key, hash(text), w.name, w.uri, w.mtime, hash(text), w.size);
     });
   }
 
@@ -252,15 +270,17 @@ async function mirrorPass(t: Target) {
   const fresh = new Date(Date.now() - 10 * 60_000).toISOString();
   const dirty = d.getAllSync<CardRow & { sig: string; vuri: string | null; vsig: string | null }>(
     `SELECT c.*, ${CARD_SIG_SQL} sig, v.uri vuri, v.sig vsig FROM cards c LEFT JOIN vault_state v ON v.key = 'card:' || c.id
-     WHERE (v.sig IS NULL OR v.sig != ${CARD_SIG_SQL}) AND (c.state != 'pending' OR c.created_at < ?) ORDER BY c.created_at`,
+     WHERE (v.sig IS NULL OR v.sig != ${CARD_SIG_SQL}) AND (c.state != 'pending' OR c.created_at < ?)
+       AND NOT (coalesce(v.sig, '') = 'broken' AND c.state = 'error') ORDER BY c.created_at`,
     fresh,
   );
   for (const r of dirty) {
     if (paused || again) break;
     await step(`карточка ${r.title ?? r.id}`, async () => {
       const name = `${safeName(r.title)}.md`;
-      const w = await t.writeText('Cards', name, cardText(r), r.vuri);
-      putState(`card:${r.id}`, r.sig, w.name, w.uri, w.mtime);
+      const text = cardText(r);
+      const w = await t.writeText('Cards', name, text, r.vuri);
+      putState(`card:${r.id}`, r.sig, w.name, w.uri, w.mtime, hash(text), w.size);
     });
   }
 
@@ -285,8 +305,9 @@ async function mirrorPass(t: Target) {
     if (st?.sig === sig) continue;
     await step(`чат ${m}`, async () => {
       const rows = d.getAllSync<ChatRow>('SELECT * FROM chat WHERE substr(created_at, 1, 7) = ? ORDER BY created_at, id', m);
-      const w = await t.writeText('Chat', `${m}.md`, renderChat(m, rows, chatReply), st?.uri);
-      putState(key, sig, w.name, w.uri, w.mtime);
+      const text = renderChat(m, rows, chatReply);
+      const w = await t.writeText('Chat', `${m}.md`, text, st?.uri);
+      putState(key, sig, w.name, w.uri, w.mtime, hash(text), w.size);
     });
   }
 }

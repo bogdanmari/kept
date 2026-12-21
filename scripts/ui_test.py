@@ -280,34 +280,97 @@ if chat:
 note('categories.json head:\n' + cat('/sdcard/Documents/Kept/Settings/categories.json')[:300])
 note('parser.md head:\n' + cat('/sdcard/Documents/Kept/Settings/agents/parser.md')[:200])
 
-# --- Правки в папке руками: карточка, удалённый агент, битые настройки, битая карточка
+# --- Правки в папке руками: карточка, испорченная карточка, удалённый агент, битые настройки, чужие файлы, Import, удалённый чат
 K = '/sdcard/Documents/Kept'
 target = next((c for c in cards if c.startswith('Заметка')), None)
 if target:
     sh('shell', f"sed -i 's/^title: .*/title: Переименована руками/' {q(K + '/Cards/' + target)}")
     note(f'hand-edited {target}')
+broken = next((c for c in cards if c != target and c.startswith(('Дюна', 'Сёгун', 'Мастер'))), None)
+if broken:
+    sh('shell', f"printf 'просто текст без шапки' > {q(K + '/Cards/' + broken)}")
+    note(f'broke card file {broken}')
 sh('shell', 'rm', f'{K}/Settings/agents/librarian.md')
 sh('shell', f"echo '{{ broken json' > {K}/Settings/rules.json")
-sh('shell', f"printf 'просто текст без шапки\\nвторая строка' > '{K}/Cards/Битая карточка.md'")
+sh('shell', f"echo '{{ broken json' > {K}/Settings/categories.json")
+sh('shell', f"echo 'чужой' > {K}/random.txt")
+sh('shell', f"echo 'чужой' > {K}/Saves/junk.txt")
+note(f'Import dir before: {ls(K + "/Import")}')
+sh('shell', 'mkdir', '-p', f'{K}/Import')
+sh('shell', f"printf 'Купить лампочки и батарейки для пульта' > {q(K + '/Import/из импорта.txt')}")
+chat_files = ls(K + '/Chat')
+if chat_files:
+    sh('shell', 'rm', f'{K}/Chat/{chat_files[-1]}')
+    note(f'deleted chat file {chat_files[-1]}')
 sh('shell', 'am', 'force-stop', PKG)
 time.sleep(2)
+sh('shell', 'logcat', '-c')
 sh('shell', 'am', 'start', '-n', f'{PKG}/.MainActivity')
-time.sleep(15)
+time.sleep(20)
 dismiss_system()
-shot('home-after-hand-edits')
-if find(r'rules.json') is None:
-    note('no banner for broken rules.json')
-if find(r'librarian.md') is None:
-    note('no banner for deleted agent file')
-if find(r'Восстановить файл') is not None:
-    tap(r'Восстановить файл', 2)
-    time.sleep(4)
-    note(f'agents after restore: {ls(K + "/Settings/agents")}')
+shot('home-carousel')
+ns = nodes()
+titles = [n.get('text') for n in ns if re.search(r'восстановлен|сброшены|Чужие файлы|Чужой файл|Импорт', n.get('text') or '')]
+note(f'warning cards visible: {titles}')
+for i in range(4):
+    swipe(int(W * 0.85), int(H * 0.25), int(W * 0.15), int(H * 0.25), 300, 1.2)
+    shot(f'carousel-{i + 2}')
 time.sleep(3)
+note(f'after scan: agents={ls(K + "/Settings/agents")} Import={ls(K + "/Import")} root={ls(K)}')
+note('rules.json now:\n' + cat(K + '/Settings/rules.json')[:200])
+note('categories.json now:\n' + cat(K + '/Settings/categories.json')[:200])
 note(f'renamed file present: {[c for c in ls(K + "/Cards") if c.startswith("Переименована")]}; old present: {target in ls(K + "/Cards")}')
+# Чужие файлы → «Импортировать»
+for i in range(6):
+    if find(r'^Импортировать$') is not None:
+        break
+    swipe(int(W * 0.15), int(H * 0.25), int(W * 0.85), int(H * 0.25), 300, 1.0)
+if tap(r'^Импортировать$', 8, required=False):
+    shot('after-import-foreign')
+    note(f'after import: root={ls(K)} Saves={ls(K + "/Saves")} Import={ls(K + "/Import")}')
+else:
+    note('no Импортировать button')
 back_home()
 
-# --- Пересборка из папки: битая карточка появляется как «Файл повреждён»
+# Испорченная карточка: «не разобрана» с «Обновить»
+if broken and tap(r'^Все$', 2, required=False):
+    title = broken[:-3]
+    if scroll_to('^' + re.escape(title[:12]), 14):
+        tap('^' + re.escape(title[:12]), 2)
+        shot('broken-card')
+        if find(r'^Обновить$') is None:
+            note('broken card: no Обновить button')
+        key(4, 1.2)
+    else:
+        note('broken card not found in list')
+    # Корзина: долгое нажатие на строку → «Удалить»
+    row = find(r'^(Заметка|Сакартвело|Купить|Сёгун|Дюна|Мастер) ')
+    if row is not None:
+        a, b, c, d = bounds(row)
+        swipe((a + c) // 2, (b + d) // 2, (a + c) // 2, (b + d) // 2, 900, 1.2)
+        shot('selection')
+        tap(r'^Удалить$', 1.0, required=False)
+        shot('moved-to-trash')
+    key(4, 1.2)
+back_home()
+
+# --- Бэкап: собрать архив и открыть «Поделиться»
+tap(r'^gear$', 2)
+if scroll_to(r'^Сохранить бэкап$'):
+    tb = time.time()
+    tap(r'^Сохранить бэкап$', 1)
+    for _ in range(60):
+        time.sleep(2)
+        if not top_activity_is_kept() or find(r'^Сохранить бэкап$') is not None and find(r'Собираю архив') is None:
+            break
+    note(f'backup: share sheet after ~{time.time() - tb:.0f}s, kept on top={top_activity_is_kept()}')
+    shot('backup-share')
+    key(4, 1.5)
+else:
+    note('backup line not found')
+back_home()
+
+# --- Пересборка из папки
 tap(r'^gear$', 2)
 if not scroll_to(r'Собрать заново из папки'):
     note('rebuild line not found in settings')
@@ -324,18 +387,7 @@ else:
 back_home()
 time.sleep(2)
 note(f'after rebuild: cards files={len(ls(K + "/Cards"))} Kept={ls(K)}')
-note('cards dir sample: ' + ', '.join(ls(K + '/Cards')[:8]))
-if tap(r'^Все$', 2, required=False):
-    if scroll_to(r'Битая карточка', 12):
-        tap(r'Битая карточка', 2)
-        shot('broken-card')
-        if find(r'Файл повреждён') is None:
-            note('broken card banner not shown')
-        tap(r'Открыть как текст', 1.5, required=False)
-        shot('broken-card-text')
-    else:
-        note('broken card not found in list')
-back_home()
+shot('home-after-rebuild')
 
 # Лента справа
 swipe(int(W * 0.8), int(H * 0.6), int(W * 0.15), int(H * 0.6), 350)

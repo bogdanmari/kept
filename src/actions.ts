@@ -1,5 +1,5 @@
 import { Alert } from 'react-native';
-import { archiveCards, deleteCards, restoreCards, snapshotCards } from './cards';
+import { archiveCards, deleteCards, trashCards } from './cards';
 import { cancelAllFor, syncAutoReminders } from './reminders';
 import type { useToast } from './toast';
 
@@ -30,35 +30,38 @@ export function archiveWithUndo(ids: string[], toast: ShowToast, archived = true
   });
 }
 
-/** Удаление: сначала один вопрос на всю пачку, потом карточки пропадают сразу,
- * а 5 секунд их можно вернуть из снимка. */
-export function deleteWithUndo(ids: string[], toast: ShowToast, title?: string | null, onDone?: () => void) {
+/** «Удалить» = в корзину. Без вопроса и без «Отменить»: из корзины карточку можно вернуть. */
+export function moveToTrash(ids: string[], toast: ShowToast, title?: string | null, onDone?: () => void) {
+  if (!ids.length) return;
+  trashCards(ids, true);
+  for (const id of ids) void cancelAllFor(id);
+  onDone?.();
+  toast({ text: ids.length === 1 && title ? `«${title}» в корзине` : `В корзине: ${ids.length} ${word(ids.length)}` });
+}
+
+export function restoreFromTrash(ids: string[], toast: ShowToast, onDone?: () => void) {
+  if (!ids.length) return;
+  trashCards(ids, false);
+  for (const id of ids) void syncAutoReminders(id);
+  onDone?.();
+  toast({ text: ids.length === 1 ? 'Карточка вернулась' : `Вернулось: ${ids.length} ${word(ids.length)}` });
+}
+
+/** Из корзины навсегда: один вопрос на всю пачку. Файлы карточек уходят из папки, сохранения остаются. */
+export function deleteForever(ids: string[], toast: ShowToast, onDone?: () => void) {
   if (!ids.length) return;
   const one = ids.length === 1;
-  Alert.alert(
-    one ? 'Удалить карточку?' : `Удалить ${ids.length} ${word(ids.length)}?`,
-    `${one && title ? `«${title}» пропадёт из Kept.` : 'Карточки пропадут из Kept.'} Оригиналы останутся в папке, по ним можно собрать карточки заново.`,
-    [
-      { text: 'Отмена', style: 'cancel' },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: () => {
-          const snap = snapshotCards(ids);
-          for (const id of ids) void cancelAllFor(id);
-          deleteCards(ids);
-          onDone?.();
-          toast({
-            text: one && title ? `«${title}» удалена` : `Удалено: ${ids.length} ${word(ids.length)}`,
-            undo: {
-              run: () => {
-                restoreCards(snap);
-                for (const id of ids) void syncAutoReminders(id);
-              },
-            },
-          });
-        },
+  Alert.alert(one ? 'Удалить навсегда?' : `Удалить навсегда ${ids.length} ${word(ids.length)}?`, 'Вернуть уже не получится. Оригиналы останутся в папке Saves.', [
+    { text: 'Отмена', style: 'cancel' },
+    {
+      text: 'Удалить',
+      style: 'destructive',
+      onPress: () => {
+        for (const id of ids) void cancelAllFor(id);
+        deleteCards(ids);
+        onDone?.();
+        toast({ text: one ? 'Удалено навсегда' : `Удалено навсегда: ${ids.length}` });
       },
-    ],
-  );
+    },
+  ]);
 }

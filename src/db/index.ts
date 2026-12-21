@@ -165,6 +165,20 @@ const SCHEMA = `
   );
 `;
 
+/** Новые колонки добавляются к той же схеме без пересоздания базы (только добавление, без переделки данных). */
+const EXTRA_COLUMNS: [string, string, string][] = [
+  ['cards', 'trashed_at', 'TEXT'],
+  ['vault_state', 'size', 'INTEGER'],
+  ['vault_state', 'hash', 'TEXT'],
+];
+
+function ensureColumns(d: SQLite.SQLiteDatabase) {
+  for (const [table, col, type] of EXTRA_COLUMNS) {
+    const have = d.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === col);
+    if (!have) d.execSync(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
+}
+
 /** Старые сборки: внутренние папки со старыми файлами больше не нужны. */
 function dropOldFiles() {
   try {
@@ -190,6 +204,7 @@ export function db(): SQLite.SQLiteDatabase {
     if ((row?.user_version ?? 0) > 0) dropOldFiles();
     freshDb = true;
   }
+  ensureColumns(d);
   _db = d;
   return d;
 }

@@ -114,7 +114,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
         </View>
       </View>
       <View style={{ paddingHorizontal: 16 }}>
-        <VaultIssues compact />
+        <VaultIssues carousel onTouch={onRibbonTouch} />
       </View>
 
       {types.length || spaceCount.favorite ? (
