@@ -206,7 +206,8 @@ else:
         shot('chat-after-ai')
 
 # --- Карточка из чата: открыть и выйти
-chip = next((n for n in nodes() if re.search(r'Inception|Начало|Разбираю|Без названия', n.get('text') or '') and not (n.get('text') or '').startswith('Posmotret') and not (n.get('class') or '').endswith('EditText')), None)
+chips = [n for n in nodes() if re.search(r'Inception|Начало|Разбираю|Без названия', n.get('text') or '') and not (n.get('class') or '').endswith('EditText')]
+chip = chips[-1] if chips else None  # последний — плашка карточки в ответе Kept, под пузырём
 if chip is None:
     note('no card chip in chat after send')
 else:
