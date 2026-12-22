@@ -3,60 +3,18 @@
 // Каждый тип данных хранит значение в одном нормальном виде (оценка — проценты),
 // а показ выбирается отдельно из готового набора (звёзды, цифры, «через 2 дня»…).
 import { db, notifyChange, nowIso } from './db';
-import { normalizeDate } from './lib/dates';
 
-export type DataType =
-  | 'string'
-  | 'text'
-  | 'number'
-  | 'bool'
-  | 'rating'
-  | 'money'
-  | 'date'
-  | 'period'
-  | 'duration'
-  | 'place'
-  | 'link'
-  | 'person'
-  | 'one_of'
-  | 'many_of'
-  | 'checklist'
-  | 'card_link'
-  | 'file';
+export type { DataType } from './values';
+import { DISPLAYS, TYPES, TYPE_IDS, legacyDisplay, displayInfo, fromInput, isValid, decodeRating, decodeMoney, decodeDuration, decodeChecklist, decodeDate, decodePeriod, decodePlace, decodeNumber, decodeBool, splitList, CURRENCY_SIGN, type DataType, type CheckItem, type Ctx } from './values';
 
 type DataTypeInfo = { label: string; hint: string; displays: { id: string; label: string }[] };
 
-export const DATA_TYPES: Record<DataType, DataTypeInfo> = {
-  string: { label: 'Строка', hint: 'короткий текст', displays: [{ id: 'plain', label: 'Текст' }] },
-  text: { label: 'Текст', hint: 'длинный текст, несколько предложений', displays: [{ id: 'plain', label: 'Абзац' }, { id: 'quote', label: 'Цитата' }] },
-  number: { label: 'Число', hint: 'число; единица измерения задаётся у поля', displays: [{ id: 'plain', label: 'Цифрами' }, { id: 'compact', label: 'Коротко (1,2 тыс.)' }] },
-  bool: { label: 'Да/нет', hint: 'да или нет', displays: [{ id: 'check', label: 'Галочка' }, { id: 'words', label: 'Словами' }] },
-  rating: {
-    label: 'Рейтинг',
-    hint: 'оценка; пиши как «4/5», «8/10» или «80%»',
-    displays: [
-      { id: 'stars', label: 'Звёзды' },
-      { id: 'digits5', label: 'Из 5' },
-      { id: 'ten', label: 'Из 10' },
-      { id: 'percent', label: 'Проценты' },
-      { id: 'bar', label: 'Полоска' },
-    ],
-  },
-  money: { label: 'Деньги', hint: 'сумма с валютой, например «6 490 ₽» или «20 USD»', displays: [{ id: 'plain', label: 'Сумма' }, { id: 'compact', label: 'Коротко' }] },
-  date: { label: 'Дата', hint: 'YYYY-MM-DD или YYYY-MM-DDTHH:mm', displays: [{ id: 'relative', label: '«Через 2 дня»' }, { id: 'full', label: 'Полностью' }, { id: 'short', label: 'Коротко' }] },
-  period: { label: 'Период', hint: 'две даты через «/», например 2026-12-20/2026-12-25', displays: [{ id: 'range', label: 'С — по' }, { id: 'days', label: 'Сколько дней' }] },
-  duration: { label: 'Длительность', hint: 'например «2 ч 15 мин» или «135 мин»', displays: [{ id: 'hm', label: '2 ч 15 мин' }, { id: 'minutes', label: 'В минутах' }, { id: 'clock', label: '2:15' }] },
-  place: { label: 'Место', hint: 'название или адрес места', displays: [{ id: 'line', label: 'Строкой' }] },
-  link: { label: 'Ссылка', hint: 'адрес https://…', displays: [{ id: 'domain', label: 'Сайт' }, { id: 'full', label: 'Полностью' }] },
-  person: { label: 'Человек', hint: 'имя человека', displays: [{ id: 'chip', label: 'С кружком' }, { id: 'plain', label: 'Текстом' }] },
-  one_of: { label: 'Один из списка', hint: 'одно значение из вариантов поля', displays: [{ id: 'chip', label: 'Плашкой' }, { id: 'plain', label: 'Текстом' }] },
-  many_of: { label: 'Несколько из списка', hint: 'несколько значений через запятую', displays: [{ id: 'chips', label: 'Плашками' }, { id: 'plain', label: 'Через запятую' }] },
-  checklist: { label: 'Чек-лист', hint: 'пункты через «;», сделанные пометь «[x]»', displays: [{ id: 'list', label: 'Список с прогрессом' }, { id: 'progress', label: 'Только прогресс' }] },
-  card_link: { label: 'Связь с карточкой', hint: 'название другой карточки', displays: [{ id: 'row', label: 'Карточкой' }] },
-  file: { label: 'Файл', hint: 'файл', displays: [{ id: 'chip', label: 'Плашкой' }] },
-};
+/** Типы данных и их виды (для экранов). Сами правила — в values.ts. */
+export const DATA_TYPES: Record<DataType, DataTypeInfo> = Object.fromEntries(
+  TYPE_IDS.map((t) => [t, { label: TYPES[t].label, hint: `${TYPES[t].what}. Формат: ${TYPES[t].format}`, displays: DISPLAYS.filter((d) => d.dtype === t).map((d) => ({ id: d.id, label: d.label })) }]),
+) as Record<DataType, DataTypeInfo>;
 
-export const DATA_TYPE_IDS = Object.keys(DATA_TYPES) as DataType[];
+export const DATA_TYPE_IDS = TYPE_IDS;
 
 export type FieldDef = {
   id: string;
@@ -77,7 +35,7 @@ const STARTER: FieldDef[] = [
   { id: 'year', label: 'Год', dtype: 'number', synonyms: ['год', 'год выпуска', 'когда вышел'] },
   { id: 'genre', label: 'Жанр', dtype: 'many_of', synonyms: ['жанр', 'жанры', 'стиль'] },
   { id: 'my_rating', label: 'Моя оценка', dtype: 'rating', synonyms: ['моя оценка', 'оценка', 'понравилось', 'звёзды'], hint: 'оценка самого человека, только если он её назвал', display: 'stars' },
-  { id: 'rating', label: 'Рейтинг', dtype: 'rating', synonyms: ['рейтинг', 'рейтинг imdb', 'кинопоиск', 'рейтинг google', 'отзывы'], hint: 'внешний рейтинг: IMDb, Кинопоиск, Google', display: 'digits5' },
+  { id: 'rating', label: 'Рейтинг', dtype: 'rating', synonyms: ['рейтинг', 'рейтинг imdb', 'кинопоиск', 'рейтинг google', 'отзывы'], hint: 'внешний рейтинг: IMDb, Кинопоиск, Google', display: 'of5' },
   { id: 'price', label: 'Цена', dtype: 'money', synonyms: ['цена', 'стоимость', 'сколько стоит', 'бюджет'] },
   { id: 'link', label: 'Ссылка', dtype: 'link', synonyms: ['ссылка', 'сайт', 'url', 'страница'] },
   { id: 'duration', label: 'Длительность', dtype: 'duration', synonyms: ['длительность', 'продолжительность', 'хронометраж', 'сколько идёт'] },
@@ -189,7 +147,7 @@ export function ensureField(input: { id?: string; label: string; dtype?: string;
 /** Смена вида показа поля («сделай оценку цифрами»). Значения не трогаем: показ отдельно от хранения. */
 export function setFieldDisplay(id: string, display: string): boolean {
   const f = getField(id);
-  if (!f || !DATA_TYPES[f.dtype].displays.some((d) => d.id === display)) return false;
+  if (!f || displayInfo(display)?.dtype !== f.dtype) return false;
   db().runSync('UPDATE fields SET display = ? WHERE id = ?', display, id);
   cache = null;
   notifyChange();
@@ -197,8 +155,7 @@ export function setFieldDisplay(id: string, display: string): boolean {
 }
 
 export function displayOf(f: Pick<FieldDef, 'dtype' | 'display'>): string {
-  const ds = DATA_TYPES[f.dtype].displays;
-  return f.display && ds.some((d) => d.id === f.display) ? f.display : ds[0].id;
+  return legacyDisplay(f.dtype, f.display);
 }
 
 /** Описание словаря для ИИ. */
@@ -208,163 +165,56 @@ export function describeFields(): string {
     .join('\n');
 }
 
-// ——— Хранение: любое значение приводим к одному виду ———
+// ——— Хранение: строгий текст (см. values.ts) ———
 
 export type Money = { amount: number; currency: string };
-export type CheckItem = { t: string; d: boolean };
+export type { CheckItem };
 export type Period = { from: string | null; to: string | null };
 
-const num = (s: string): number | null => {
-  const m = /-?\d[\d\s\u00a0]*(?:[.,]\d+)?/.exec(s);
-  if (!m) return null;
-  const v = Number(m[0].replace(/[\s\u00a0]/g, '').replace(',', '.'));
-  return isFinite(v) ? v : null;
-};
-
-const CURRENCIES: [RegExp, string][] = [
-  [/₽|руб|rub|р\.(\s|$)/i, '₽'],
-  [/\$|usd|доллар/i, '$'],
-  [/€|eur|евро/i, '€'],
-  [/₾|gel|лари/i, '₾'],
-  [/£|gbp|фунт/i, '£'],
-  [/₸|kzt|тенге/i, '₸'],
-  [/₴|uah|грн|гривн/i, '₴'],
-  [/₺|try|лир/i, '₺'],
-  [/¥|cny|юан/i, '¥'],
-];
-
+/** Деньги для показа: валюта знаком, если он есть. */
 export function parseMoney(raw: unknown): Money | null {
-  if (raw && typeof raw === 'object' && 'amount' in (raw as Money)) return raw as Money;
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  if (/бесплатн|free/i.test(s)) return { amount: 0, currency: '' };
-  const amount = num(s);
-  if (amount === null) return null;
-  const cur = CURRENCIES.find(([re]) => re.test(s))?.[1] ?? '';
-  return { amount, currency: cur };
+  const m = typeof raw === 'string' ? decodeMoney(raw) : null;
+  return m ? { amount: m.amount, currency: m.currency ? CURRENCY_SIGN[m.currency] ?? m.currency : '' } : null;
 }
 
-/** Оценка хранится в процентах 0–100. */
+/** Оценка для показа — в процентах 0–100. В файле она 0–1. */
 export function parseRating(raw: unknown): number | null {
-  if (typeof raw === 'number' && isFinite(raw)) return Math.max(0, Math.min(100, raw));
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const stars = (s.match(/★/g) ?? []).length;
-  if (stars) return Math.min(100, stars * 20);
-  const frac = /(-?\d+(?:[.,]\d+)?)\s*(?:\/|из)\s*(\d+(?:[.,]\d+)?)/.exec(s);
-  if (frac) {
-    const a = Number(frac[1].replace(',', '.'));
-    const b = Number(frac[2].replace(',', '.'));
-    if (b > 0) return Math.max(0, Math.min(100, Math.round((a / b) * 100)));
-  }
-  const v = num(s);
-  if (v === null) return null;
-  if (/%/.test(s)) return Math.max(0, Math.min(100, v));
-  if (v <= 5) return Math.round(v * 20);
-  if (v <= 10) return Math.round(v * 10);
-  return Math.max(0, Math.min(100, v));
+  const v = typeof raw === 'string' ? decodeRating(raw) : null;
+  return v === null ? null : Math.round(v * 1000) / 10;
 }
 
-/** Длительность хранится в минутах. */
+/** Длительность для показа — в минутах. В файле «H:MM:SS». */
 export function parseDuration(raw: unknown): number | null {
-  if (typeof raw === 'number' && isFinite(raw)) return raw;
-  const s = String(raw ?? '').trim().toLowerCase();
-  if (!s) return null;
-  const clock = /^(\d{1,2}):(\d{2})$/.exec(s);
-  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
-  const iso = /^pt(?:(\d+)h)?(?:(\d+)m)?$/.exec(s);
-  if (iso) return Number(iso[1] ?? 0) * 60 + Number(iso[2] ?? 0);
-  const h = /(\d+(?:[.,]\d+)?)\s*(ч|час|h)/.exec(s);
-  const m = /(\d+)\s*(м|min)/.exec(s);
-  const d = /(\d+)\s*(д|day|сут)/.exec(s);
-  if (h || m || d) return Math.round((d ? Number(d[1]) * 1440 : 0) + (h ? Number(h[1].replace(',', '.')) * 60 : 0) + (m ? Number(m[1]) : 0));
-  const v = num(s);
-  return v;
+  const v = typeof raw === 'string' ? decodeDuration(raw) : null;
+  return v === null ? null : v / 60;
 }
 
 export function parseChecklist(raw: unknown): CheckItem[] {
-  if (Array.isArray(raw)) {
-    return raw
-      .map((x) => (typeof x === 'string' ? { t: x, d: false } : x && typeof x === 'object' ? { t: String((x as CheckItem).t ?? ''), d: !!(x as CheckItem).d } : null))
-      .filter((x): x is CheckItem => !!x && !!x.t.trim());
-  }
-  const s = String(raw ?? '').trim();
-  if (!s) return [];
-  return s
-    .split(/[;\n]+/)
-    .map((x) => x.trim().replace(/^[-•*]\s*/, ''))
-    .filter(Boolean)
-    .map((x) => {
-      const done = /^\[(x|х|✓)\]\s*/i.test(x) || /^✓\s*/.test(x);
-      return { t: x.replace(/^\[(x|х|✓| )\]\s*/i, '').replace(/^✓\s*/, ''), d: done };
-    });
+  return typeof raw === 'string' ? decodeChecklist(raw) ?? [] : [];
 }
 
 export function parseList(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
-  return String(raw ?? '')
-    .split(/[,;\n]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
+  return typeof raw === 'string' ? splitList(raw) : [];
 }
 
 export function parsePeriod(raw: unknown): Period | null {
-  if (raw && typeof raw === 'object' && ('from' in (raw as Period) || 'to' in (raw as Period))) return raw as Period;
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const parts = s.split(/\s*(?:\/|—|–|\.\.|\sпо\s|\sto\s)\s*/);
-  const from = normalizeDate(parts[0]);
-  const to = parts[1] ? normalizeDate(parts[1]) : null;
-  return from || to ? { from, to } : null;
+  return typeof raw === 'string' ? decodePeriod(raw) : null;
 }
 
-
-/** Приводит значение к нормальному виду хранения для типа данных. null = пусто. */
-export function parseValue(dtype: DataType, raw: unknown): unknown {
-  if (raw === null || raw === undefined || raw === '') return null;
-  switch (dtype) {
-    case 'number': {
-      if (typeof raw === 'number') return isFinite(raw) ? raw : null;
-      return num(String(raw));
-    }
-    case 'bool': {
-      if (typeof raw === 'boolean') return raw;
-      const s = String(raw).trim().toLowerCase();
-      if (/^(да|yes|true|1|есть|✓|сделано|готово)$/.test(s)) return true;
-      if (/^(нет|no|false|0|не)$/.test(s)) return false;
-      return null;
-    }
-    case 'rating':
-      return parseRating(raw);
-    case 'money':
-      return parseMoney(raw);
-    case 'date':
-      return normalizeDate(raw);
-    case 'period':
-      return parsePeriod(raw);
-    case 'duration':
-      return parseDuration(raw);
-    case 'many_of': {
-      const l = parseList(raw);
-      return l.length ? l : null;
-    }
-    case 'checklist': {
-      const l = parseChecklist(raw);
-      return l.length ? l : null;
-    }
-    case 'one_of': {
-      const s = String(raw).trim();
-      return s || null;
-    }
-    default: {
-      const s = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : Array.isArray(raw) ? raw.join(', ') : JSON.stringify(raw);
-      return s || null;
-    }
-  }
+/** Вход (ИИ, чат, ввод) → строгий текст. Непонятое остаётся текстом как есть: оно покажется с пометкой. */
+export function parseValue(dtype: DataType, raw: unknown, ctx: Ctx = {}): string | null {
+  return fromInput(dtype, raw, ctx);
 }
 
 export function isEmptyValue(v: unknown): boolean {
   return v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0);
+}
+
+/** Значение не по строгому формату типа: показываем как текст с пометкой «не понял». */
+export function isUnclear(f: Pick<FieldDef, 'dtype' | 'options'>, v: unknown): boolean {
+  if (isEmptyValue(v)) return false;
+  if (typeof v !== 'string') return true;
+  return !isValid(f.dtype, v, { options: f.options });
 }
 
 // ——— Показ ———
@@ -381,7 +231,7 @@ function plural(n: number, one: string, few: string, many: string) {
 }
 
 function toDate(s: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(s);
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(s);
   if (!m) return null;
   return new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
 }
@@ -411,7 +261,7 @@ export function relativeDay(s: string): string {
 export function fullDate(s: string): string {
   const d = toDate(s);
   if (!d) return s;
-  const time = /T\d{2}:\d{2}/.test(s) ? `, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+  const time = /[T ]\d{2}:\d{2}/.test(s) ? `, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
   const year = d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : '';
   return `${WEEK[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}${year}${time}`;
 }
@@ -452,7 +302,7 @@ export function formatDuration(min: number, display: string): string {
 }
 
 export function formatRating(p: number, display: string): string {
-  if (display === 'ten') return `${(Math.round(p) / 10).toFixed(p % 10 ? 1 : 0).replace('.', ',')}/10`;
+  if (display === 'of10') return `${(Math.round(p) / 10).toFixed(p % 10 ? 1 : 0).replace('.', ',')}/10`;
   if (display === 'percent' || display === 'bar') return `${Math.round(p)}%`;
   const v = Math.round((p / 20) * 10) / 10;
   return `${String(v).replace('.', ',')}/5`;
@@ -466,51 +316,65 @@ export function periodDays(p: Period): number | null {
   return Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
 }
 
-/** Значение одной строкой (для списков, подписи, ИИ). Красивый показ — в FieldValue. */
+/** Значение одной строкой (для списков, подписи, ИИ). Непонятное — как есть. Красивый показ — в FieldValue. */
 export function valueText(f: Pick<FieldDef, 'dtype' | 'display' | 'unit'>, v: unknown): string {
   if (isEmptyValue(v)) return '';
+  if (typeof v !== 'string') return String(v);
   const display = displayOf(f);
   switch (f.dtype) {
     case 'number': {
-      const n = typeof v === 'number' ? v : parseValue('number', v);
-      return typeof n === 'number' ? `${formatNumber(n, display === 'compact')}${f.unit ? `\u00a0${f.unit}` : ''}` : String(v);
+      const n = decodeNumber(v);
+      if (n === null) return v;
+      if (display === 'year') return String(n);
+      return `${formatNumber(n, display === 'compact')}${f.unit ? `\u00a0${f.unit}` : ''}`;
     }
-    case 'bool':
-      return v === true || parseValue('bool', v) === true ? 'Да' : 'Нет';
+    case 'bool': {
+      const b = decodeBool(v);
+      return b === null ? v : b ? 'Да' : 'Нет';
+    }
     case 'rating': {
       const p = parseRating(v);
-      if (p === null) return String(v);
+      if (p === null) return v;
       return display === 'stars' ? '★'.repeat(Math.round(p / 20)) + '☆'.repeat(5 - Math.round(p / 20)) : formatRating(p, display);
     }
     case 'money': {
       const m = parseMoney(v);
-      return m ? formatMoney(m, display === 'compact') : String(v);
+      return m ? formatMoney(m, display === 'sum_short') : v;
     }
     case 'date':
-      return typeof v === 'string' ? (display === 'full' ? fullDate(v) : display === 'short' ? shortDate(v) : relativeDay(v)) : String(v);
+      return decodeDate(v) ? (display === 'date_full' ? fullDate(v) : display === 'date_short' ? shortDate(v) : relativeDay(v)) : v;
     case 'period': {
       const p = parsePeriod(v);
-      if (!p) return String(v);
+      if (!p) return v;
       if (display === 'days') {
         const n = periodDays(p);
         if (n) return `${n} ${plural(n, 'день', 'дня', 'дней')}`;
       }
-      return [p.from ? fullDate(p.from) : '…', p.to ? fullDate(p.to) : '…'].join(' — ');
+      if (!p.to) return `с ${fullDate(p.from!)}`;
+      if (!p.from) return `до ${fullDate(p.to)}`;
+      return p.from === p.to ? fullDate(p.from) : `${fullDate(p.from)} — ${fullDate(p.to)}`;
     }
     case 'duration': {
       const m = parseDuration(v);
-      return m === null ? String(v) : formatDuration(m, display);
+      return m === null ? v : formatDuration(m, display);
     }
+    case 'place':
+      return decodePlace(v)?.name ?? v;
+    case 'person':
     case 'many_of':
-      return parseList(v).join(', ');
+      return splitList(v).join(', ');
     case 'checklist': {
-      const l = parseChecklist(v);
-      return `${l.filter((x) => x.d).length} из ${l.length}`;
+      const l = decodeChecklist(v);
+      return l ? `${l.filter((x) => x.d).length} из ${l.length}` : v;
     }
     case 'link':
-      return display === 'domain' ? String(v).replace(/^https?:\/\/(www\.)?/, '').split(/[/?#]/)[0] : String(v);
+      return display === 'site' || display === 'preview' ? v.replace(/^https?:\/\/(www\.)?/, '').split(/[/?#]/)[0] : v;
+    case 'card_link':
+      return v.replace(/^\[\[|\]\]$/g, '');
+    case 'file':
+      return /^\[([^\]]+)\]/.exec(v)?.[1] ?? v;
     default:
-      return typeof v === 'string' ? v : String(v);
+      return v;
   }
 }
 

@@ -1,10 +1,18 @@
 // Типы карточек = данные, а не код. Все наследуют базовую «Карточку» (общие поля) и добавляют свои.
 import { db, notifyChange, nowIso } from './db';
 import { DATA_TYPE_IDS, ensureField, getField, type DataType, type FieldDef } from './fields';
+import { defaultDisplay, displayInfo, legacyDisplay } from './values';
 
-/** Поле категории = ссылка на поле словаря (key = id поля) и его подпись в этой категории. */
-export type TypeField = { key: string; label: string };
-export type ResolvedField = FieldDef & { key: string };
+/** Поле категории = ссылка на поле словаря (key = id поля), его подпись и вид в этой категории. Тип данных следует из вида. */
+export type TypeField = { key: string; label: string; display?: string };
+export type ResolvedField = FieldDef & { key: string; display: string };
+
+/** Бывшие общие «Когда», «Где», «С кем»: теперь это обычные поля категорий. */
+export const SYSTEM_FIELDS = {
+  when: { id: 'when', label: 'Когда', dtype: 'date' as DataType, synonyms: ['когда', 'дата', 'время'] },
+  where: { id: 'where', label: 'Где', dtype: 'place' as DataType, synonyms: ['где', 'место', 'адрес'] },
+  with_whom: { id: 'with_whom', label: 'С кем', dtype: 'person' as DataType, synonyms: ['с кем', 'компания'] },
+};
 
 export type CardTypeDef = {
   id: string;
@@ -49,7 +57,7 @@ export function allTypes(): CardTypeDef[] {
       let fields: TypeField[] = [];
       try {
         const v = JSON.parse(r.fields);
-        if (Array.isArray(v)) fields = v.filter((f) => f && typeof f.key === 'string').map((f) => ({ key: f.key, label: typeof f.label === 'string' ? f.label : f.key }));
+        if (Array.isArray(v)) fields = v.filter((f) => f && typeof f.key === 'string').map((f) => ({ key: f.key, label: typeof f.label === 'string' ? f.label : f.key, display: typeof f.display === 'string' ? f.display : undefined }));
       } catch {}
       return { id: r.id, label: r.label, plural: r.plural, icon: r.icon, color: r.color, parent: r.parent, fields, hasPlace: !!r.has_place, builtin: !!r.builtin };
     });
@@ -94,7 +102,7 @@ export function createType(input: { id?: string; label: string; plural?: string;
     const key = ensureField({ id: ref, label: label || ref!, dtype, synonyms: f.synonyms, options: f.options, unit: f.unit });
     if (BASE_FIELDS.includes(key) || BASE_FIELDS.includes(`props.${key}`) || fields.some((x) => x.key === key)) continue;
     const def = getField(key);
-    fields.push({ key, label: def?.label ?? label });
+    fields.push({ key, label: def?.label ?? label, display: def ? legacyDisplay(def.dtype, def.display) : undefined });
     if (fields.length >= 8) break;
   }
   const color = PALETTE[allTypes().length % PALETTE.length];
@@ -114,20 +122,41 @@ export function updateTypeFields(typeId: string, fields: TypeField[]) {
   notifyChange();
 }
 
-export function addTypeField(typeId: string, label: string, dtype?: DataType) {
+export function addTypeField(typeId: string, label: string, dtype?: DataType, display?: string) {
   const t = getType(typeId);
   const key = ensureField({ label: label.trim(), dtype });
   if (t.fields.some((f) => f.key === key) || BASE_FIELDS.includes(`props.${key}`)) return;
   const def = getField(key);
-  updateTypeFields(typeId, [...t.fields, { key, label: def?.label ?? label.trim() }]);
+  const d = display && displayInfo(display) ? display : def ? legacyDisplay(def.dtype, def.display) : undefined;
+  updateTypeFields(typeId, [...t.fields, { key, label: def?.label ?? label.trim(), display: d }]);
+}
+
+/** Поле уже есть в категории? Если нет — добавляет (для бывших «Когда», «Где», «С кем»). */
+export function ensureTypeField(typeId: string, key: keyof typeof SYSTEM_FIELDS, display?: string) {
+  const t = getType(typeId);
+  if (t.id !== typeId || t.fields.some((f) => f.key === key)) return;
+  const sf = SYSTEM_FIELDS[key];
+  const id = ensureField({ id: sf.id, label: sf.label, dtype: sf.dtype, synonyms: sf.synonyms });
+  db().runSync('UPDATE card_types SET fields = ? WHERE id = ?', JSON.stringify([...t.fields, { key: id, label: sf.label, display: display ?? defaultFor(sf.dtype) }]), typeId);
+  cache = null;
+}
+
+const defaultFor = (dtype: DataType) => (dtype === 'date' ? 'date_full' : defaultDisplay(dtype));
+
+/** Вид поля в категории (меняет показ во всех карточках категории; данные не трогает, если тип тот же). */
+export function setTypeFieldDisplay(typeId: string, key: string, display: string) {
+  if (!displayInfo(display)) return;
+  updateTypeFields(typeId, getType(typeId).fields.map((f) => (f.key === key ? { ...f, display } : f)));
 }
 
 /** Поля категории вместе с их типом данных и видом показа из словаря. */
 export function typeFields(t: CardTypeDef): ResolvedField[] {
   return t.fields.map((f) => {
     const def = getField(f.key);
-    if (def) return { ...def, key: f.key, label: f.label || def.label };
-    return { key: f.key, id: f.key, label: f.label, dtype: 'string' as DataType, synonyms: [], options: null };
+    const base = def ?? { id: f.key, label: f.label, dtype: 'string' as DataType, synonyms: [], options: null };
+    const info = displayInfo(f.display);
+    const display = info ? info.id : legacyDisplay(base.dtype, base.display);
+    return { ...base, key: f.key, label: f.label || base.label, display, dtype: displayInfo(display)!.dtype };
   });
 }
 

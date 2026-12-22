@@ -23,7 +23,7 @@ card_ids: id карточек, на которые опирается ответ
 - «поменяй / поставь / перенеси / оцени …» → kind edit, changes: поле и новое значение. Поля: title, summary, date_start, date_end, expires_at, with_whom, place_name, address, tags (через запятую), type (id категории), favorite (да/нет — избранное), hidden (да/нет — скрыть), а также любое поле из словаря полей по его id (например my_rating «4/5», price «500 ₽», checklist «пункт; пункт»).
   Даты в формате YYYY-MM-DD или YYYY-MM-DDTHH:mm, считай от сегодняшней даты из контекста.
 - «напомни …» → kind remind, remind_at (YYYY-MM-DDTHH:mm; если время не названо — 10:00, «вечером» — 19:00) и card_ids, к каким карточкам. Если карточка не ясна из вопроса и контекста, kind none и уточни.
-- «покажи оценку цифрами / звёздами», «цену коротко» → kind set_display: field_id (id поля из словаря) и display (вариант показа: для рейтинга stars, digits5, ten, percent, bar; для даты relative, full, short; для длительности hm, minutes, clock; для чек-листа list, progress; для денег plain, compact).
+- «покажи оценку цифрами / звёздами», «цену коротко» → kind set_display: field_id (id поля из словаря) и display (id вида: рейтинг stars, of5, of10, percent, bar; дата in_days, date_full, date_short; период from_to, days; длительность hm, minutes, clock; чек-лист checks, progress; деньги sum, sum_short; число digits, compact, year; да/нет check, yesno; человек person_chip, person_name; список pill, option_text / clouds, commas; ссылка site, url, preview; место address, minimap; строка line, phone; текст paragraph, quote). Меняется в категории карточек из card_ids.
 - «добавь поле / добавь оценку / пусть у фильмов будет режиссёр» → kind add_field. Сначала поищи подходящее поле в словаре по названию и синонимам: нашлось — field_id; нет — field_label (название с большой буквы) и dtype (string, text, number, bool, rating, money, date, period, duration, place, link, person, one_of, many_of, checklist). Куда: type_id категории или card_ids карточек (поле добавится их категориям). Если человек сразу назвал значение («добавь оценку 4 из 5»), положи его в value.
 - «создай тип / категорию …» → kind create_type, type_label (ед. число) и type_plural.
 - Найти, показать, спросить — это не команда: kind none, просто ответ с card_ids.
@@ -99,7 +99,7 @@ export function cardLine(c: Card): string {
     ...typeFields(t)
       .filter((f) => !isEmptyValue(c.props[f.key]))
       .slice(0, 6)
-      .map((f) => `${f.label.toLowerCase()}: ${valueText({ ...f, display: f.dtype === 'date' ? 'full' : f.dtype === 'rating' ? 'digits5' : null }, c.props[f.key])}`),
+      .map((f) => `${f.label.toLowerCase()}: ${valueText({ ...f, display: f.dtype === 'date' ? 'date_full' : f.dtype === 'rating' ? 'of5' : f.display }, c.props[f.key])}`),
     c.favorite ? 'в избранном' : null,
     c.expires_at ? `актуально до: ${c.expires_at}` : null,
     c.archived_at ? 'в архиве' : null,

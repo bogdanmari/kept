@@ -2,7 +2,8 @@ import { db, notifyChange, nowIso } from './db';
 import { ulid } from './lib/ids';
 import { normalizeDate } from './lib/dates';
 import type { CardType } from './theme';
-import { ensureNoteType, getType, typeExists, typeFields } from './types';
+import { ensureNoteType, ensureTypeField, getType, typeExists, typeFields, type ResolvedField } from './types';
+import { decodeDate, decodePeriod, decodePlace, encodePlace, fromLegacy, isValid, splitList, encodeList } from './values';
 import { findField, getField, parseValue } from './fields';
 import { getOriginal } from './originals';
 
@@ -152,6 +153,102 @@ export function folderToFields(c: Record<string, unknown>): Fields {
   };
 }
 
+// ——— Бывшие общие поля «Когда», «Где», «С кем» живут в полях категории ———
+
+const LEGACY_TOP = ['date_start', 'date_end', 'place_name', 'address', 'lat', 'lon', 'with_whom'];
+
+/**
+ * ИИ, геокодер и старые правки дают «Когда/Где/С кем» отдельными колонками. Переносим их в поля категории
+ * when / where / with_whom (поле добавляется в категорию само). override — колонки, которые человек поправил:
+ * они побеждают значение поля.
+ */
+function foldLegacy(f: Fields, override: Set<string>) {
+  const type = f.type as string | null;
+  const has = (k: string) => f.props[k] !== undefined && f.props[k] !== null && f.props[k] !== '';
+  const ds = s(f.date_start);
+  const de = s(f.date_end);
+  if ((ds || de) && (!has('when') || override.has('date_start') || override.has('date_end'))) {
+    const a = ds ? fromLegacy('date', ds) : null;
+    const b = de ? fromLegacy('date', de) : null;
+    const period = b && b !== a;
+    if (type) ensureTypeField(type, 'when', period ? 'from_to' : undefined);
+    const wantPeriod = type ? typeFields(getType(type)).find((x) => x.key === 'when')?.dtype === 'period' : false;
+    f.props.when = period || wantPeriod ? `${a ?? ''}/${b ?? a ?? ''}` : a;
+  }
+  const lat = n(f.lat);
+  const lon = n(f.lon);
+  const pn = s(f.place_name);
+  const ad = s(f.address);
+  if ((pn || ad || (lat !== null && lon !== null)) && (!has('where') || ['place_name', 'address', 'lat', 'lon'].some((k) => override.has(k)))) {
+    const name = [pn, ad && ad !== pn ? ad : null].filter(Boolean).join(', ');
+    const v = encodePlace({ name, lat, lon });
+    if (v) {
+      if (type) ensureTypeField(type, 'where');
+      f.props.where = v;
+    }
+  }
+  const ww = s(f.with_whom);
+  if (ww && (!has('with_whom') || override.has('with_whom'))) {
+    if (type) ensureTypeField(type, 'with_whom');
+    f.props.with_whom = encodeList(ww.split(/\s*[;,]\s*/));
+  }
+}
+
+/** Значения полей категории — строгим текстом. Старые числа/списки/объекты переводим; непонятный текст оставляем как есть. */
+function normalizeProps(f: Fields) {
+  const type = f.type as string | null;
+  if (!type) return;
+  for (const fd of typeFields(getType(type))) {
+    const v = f.props[fd.key];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v === 'string') continue;
+    const t = fromLegacy(fd.dtype, v, { options: fd.options, unit: fd.unit });
+    if (t === null) delete f.props[fd.key];
+    else f.props[fd.key] = t;
+  }
+}
+
+/** Колонки для Календаря, Карты, Ленты и списков — из полей категории (первое поле с датой, первое с местом). */
+function deriveColumns(f: Fields) {
+  const type = f.type as string | null;
+  const fields: ResolvedField[] = type ? typeFields(getType(type)) : [];
+  const ordered = (pred: (x: ResolvedField) => boolean, prefer: string) => [...fields.filter((x) => x.key === prefer && pred(x)), ...fields.filter((x) => x.key !== prefer && pred(x))];
+  f.date_start = null;
+  f.date_end = null;
+  for (const fd of ordered((x) => x.dtype === 'date' || x.dtype === 'period', 'when')) {
+    const v = f.props[fd.key];
+    if (typeof v !== 'string') continue;
+    const tIso = (x: string | null) => (x ? x.replace(' ', 'T') : null);
+    if (fd.dtype === 'date' && decodeDate(v)) {
+      f.date_start = tIso(v);
+      break;
+    }
+    const p = fd.dtype === 'period' ? decodePeriod(v) : null;
+    if (p && (p.from || p.to)) {
+      f.date_start = tIso(p.from ?? p.to);
+      f.date_end = p.from && p.to && p.to !== p.from ? tIso(p.to) : null;
+      break;
+    }
+  }
+  f.place_name = null;
+  f.address = null;
+  f.lat = null;
+  f.lon = null;
+  for (const fd of ordered((x) => x.dtype === 'place', 'where')) {
+    const v = f.props[fd.key];
+    if (typeof v !== 'string' || !v) continue;
+    const pl = decodePlace(v);
+    if (!pl) continue;
+    f.place_name = pl.name;
+    f.lat = pl.lat;
+    f.lon = pl.lon;
+    break;
+  }
+  const who = f.props.with_whom;
+  const wf = fields.find((x) => x.key === 'with_whom');
+  f.with_whom = typeof who === 'string' && who && (!wf || wf.dtype === 'person' || isValid(wf.dtype, who)) ? splitList(who).join(', ') : null;
+}
+
 function applyField(f: Fields, field: string, value: unknown) {
   if (field.startsWith('props.')) {
     const k = field.slice(6);
@@ -210,11 +307,19 @@ export function assembleCard(cardId: string) {
     const cur = e.field.startsWith('props.') ? f.props[e.field.slice(6)] : f[e.field];
     if (cur === null || cur === undefined || cur === '' || ['lat', 'lon', 'entity_ref'].includes(e.field)) applyField(f, e.field, v);
   }
+  foldLegacy(f, new Set());
   const corr = d.getAllSync<{ field: string; value: string | null }>(
     'SELECT field, value FROM corrections WHERE card_id = ? ORDER BY created_at ASC, id ASC',
     cardId,
   );
-  for (const c of corr) applyField(f, c.field, c.value === null ? null : JSON.parse(c.value));
+  const touched = new Set<string>();
+  for (const c of corr) {
+    applyField(f, c.field, c.value === null ? null : JSON.parse(c.value));
+    if (LEGACY_TOP.includes(c.field)) touched.add(c.field);
+  }
+  if (touched.size) foldLegacy(f, touched);
+  normalizeProps(f);
+  deriveColumns(f);
 
   const now = nowIso();
   d.runSync(

@@ -229,9 +229,14 @@ if scroll_to(r'^Версия$'):
     swipe((a + c) // 2, (b + d) // 2, (a + c) // 2, (b + d) // 2, 2000, 1.5)
     shot('test-data-alert')
     t_gen = epoch()
-    if not tap(r'^Добавить$', 2):
+    # «Старый формат»: 300 карточек со значениями как в старых сборках и кривыми, потом перенос в новый формат
+    if not tap(r'^(Старый формат|СТАРЫЙ ФОРМАТ)$', 2):
         note('test data alert not shown')
-    time.sleep(6)
+    for _ in range(60):
+        if log_lines('[vault] migrate'):
+            break
+        time.sleep(2)
+    note(f'migrate: {log_lines("[vault] migrate")[-1:]} after {epoch() - t_gen:.0f}s')
     shot('test-data-added')
 else:
     note('version line not found in settings')
@@ -265,7 +270,8 @@ saves = sum(len(ls(f'/sdcard/Documents/Kept/Saves/{m}')) for m in ls('/sdcard/Do
 note(f'mirror done: cards={len(ls("/sdcard/Documents/Kept/Cards"))} saves={saves} chat={ls("/sdcard/Documents/Kept/Chat")} waited={time.time()-t0:.0f}s')
 tap_card_timed('after mirror')
 cards = ls('/sdcard/Documents/Kept/Cards')
-sample = next((c for c in cards if c.startswith('Сакартвело')), cards[0] if cards else None)
+_sak = sorted((c for c in cards if re.match(r'^Сакартвело \d+\.md$', c)), key=lambda c: int(re.findall(r'\d+', c)[0]))
+sample = _sak[-1] if _sak else (cards[0] if cards else None)
 if sample:
     body = cat(f'/sdcard/Documents/Kept/Cards/{sample}')
     open(f'{OUT}/sample-card.md', 'w').write(body)
@@ -277,14 +283,23 @@ if s0:
 chat = ls('/sdcard/Documents/Kept/Chat')
 if chat:
     note('chat file head:\n' + cat(f'/sdcard/Documents/Kept/Chat/{chat[-1]}')[:700])
-note('categories.json head:\n' + cat('/sdcard/Documents/Kept/Settings/categories.json')[:300])
+K = '/sdcard/Documents/Kept'
+film = next((c for c in cards if c.startswith(('Сёгун', 'Дюна', 'Интерстеллар'))), None)
+if film:
+    note(f'film card {film}:\n' + cat(f'{K}/Cards/{film}')[:900])
+note(f'Settings: {ls(K + "/Settings")}')
+note(f'categories: {ls(K + "/Settings/categories")}')
+note('Место.md:\n' + cat(K + '/Settings/categories/Место.md')[:700])
+note('Основа.md:\n' + cat(K + '/Settings/categories/Основа.md')[:300])
+note(f'data-types: {len(ls(K + "/Settings/data-types"))} displays: {len(ls(K + "/Settings/displays"))}')
+note('Деньги.md:\n' + cat(K + '/Settings/data-types/Деньги.md')[:500])
+note(f'Backups: {ls(K + "/Backups")}')
 note('parser.md head:\n' + cat('/sdcard/Documents/Kept/Settings/agents/parser.md')[:200])
 
 # --- Правки в папке руками: карточка, испорченная карточка, удалённый агент, битые настройки, чужие файлы, Import, удалённый чат
-K = '/sdcard/Documents/Kept'
 target = next((c for c in cards if c.startswith('Заметка')), None)
 if target:
-    sh('shell', f"sed -i 's/^title: .*/title: Переименована руками/' {q(K + '/Cards/' + target)}")
+    sh('shell', f"sed -i '1s/^# .*/# Переименована руками/' {q(K + '/Cards/' + target)}")
     note(f'hand-edited {target}')
 broken = next((c for c in cards if c != target and c.startswith(('Дюна', 'Сёгун', 'Мастер'))), None)
 if broken:
@@ -292,7 +307,17 @@ if broken:
     note(f'broke card file {broken}')
 sh('shell', 'rm', f'{K}/Settings/agents/librarian.md')
 sh('shell', f"echo '{{ broken json' > {K}/Settings/rules.json")
-sh('shell', f"echo '{{ broken json' > {K}/Settings/categories.json")
+sh('shell', f"echo '{{ old json' > {K}/Settings/categories.json")
+# Значение не по формату, правка категории, битая категория, правка заводской «Основы», старая карточка
+if sample:
+    sh('shell', f"sed -i 's/^- Моя оценка: .*/- Моя оценка: 12 из 10/' {q(K + '/Cards/' + sample)}")
+    note(f'value edited in {sample}')
+sh('shell', f"sed -i '/^## Поля/a - Заметки гостя: Абзац' {q(K + '/Settings/categories/Место.md')}")
+sh('shell', f"sed -i 's/^- Автор: .*/- Автор: Непонятный вид/' {q(K + '/Settings/categories/Книга.md')}")
+sh('shell', f"echo '- Лишнее: Абзац' >> {q(K + '/Settings/categories/Основа.md')}")
+sh('shell', f"echo 'правка' >> {q(K + '/Settings/displays/Звёзды.md')}")
+OLD = '---\nid: 01OLDCARD00000000000000000\ntitle: Старая карточка\ntype: film\ncategory: Фильм\nsummary: Из старой папки\ndate_start: 2026-05-12\nwith_whom: Аня, Гоча\nplace_name: Кинотеатр Амирани\ntags: [\"кино\"]\nfields:\n  year: 1999\n  my_rating: 80\n  length: 135\ncreated: 2026-05-01T10:00:00.000Z\nupdated: 2026-05-01T10:00:00.000Z\n---\n\n# Старая карточка\n'
+sh('shell', f"printf '{OLD}' > {q(K + '/Cards/Старая карточка.md')}")
 sh('shell', f"echo 'чужой' > {K}/random.txt")
 sh('shell', f"echo 'чужой' > {K}/Saves/junk.txt")
 note(f'Import dir before: {ls(K + "/Import")}')
@@ -318,7 +343,13 @@ for i in range(4):
 time.sleep(3)
 note(f'after scan: agents={ls(K + "/Settings/agents")} Import={ls(K + "/Import")} root={ls(K)}')
 note('rules.json now:\n' + cat(K + '/Settings/rules.json')[:200])
-note('categories.json now:\n' + cat(K + '/Settings/categories.json')[:200])
+note(f'categories now: {ls(K + "/Settings/categories")} root Settings: {ls(K + "/Settings")}')
+note('Место.md now:\n' + cat(K + '/Settings/categories/Место.md')[:500])
+note('Книга.md now:\n' + cat(K + '/Settings/categories/Книга.md')[:400])
+note('Основа.md now:\n' + cat(K + '/Settings/categories/Основа.md')[-200:])
+note('Звёзды.md now:\n' + cat(K + '/Settings/displays/Звёзды.md')[-120:])
+if sample:
+    note(f'{sample} now:\n' + cat(K + '/Cards/' + sample)[:700])
 note(f'renamed file present: {[c for c in ls(K + "/Cards") if c.startswith("Переименована")]}; old present: {target in ls(K + "/Cards")}')
 # Чужие файлы → «Импортировать»
 for i in range(6):
@@ -328,8 +359,24 @@ for i in range(6):
 if tap(r'^Импортировать$', 8, required=False):
     shot('after-import-foreign')
     note(f'after import: root={ls(K)} Saves={ls(K + "/Saves")} Import={ls(K + "/Import")}')
+    time.sleep(8)
+    old = [c for c in ls(K + '/Cards') if c.startswith('Старая')]
+    note(f'old card files: {old}')
+    for c in old:
+        note(f'{c}:\n' + cat(K + '/Cards/' + c)[:900])
 else:
     note('no Импортировать button')
+back_home()
+
+# Карточка со значением не по формату: «не понял»
+if sample and tap(r'^Все$', 2, required=False):
+    t = sample[:-3]
+    if scroll_to('^' + re.escape(t) + '$', 14):
+        tap('^' + re.escape(t) + '$', 2)
+        shot('unclear-value-card')
+        note(f'unclear mark visible: {find("не понял") is not None}; Заметки гостя visible: {find("Заметки гостя") is not None}')
+        key(4, 1.2)
+    key(4, 1.2)
 back_home()
 
 # Испорченная карточка: «не разобрана» с «Обновить»

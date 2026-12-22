@@ -6,10 +6,10 @@ import { unzipSync, Zip, ZipPassThrough } from 'fflate';
 import { db, notifyChange, nowIso } from '../db';
 import { log } from '../db/log';
 import { invalidateFields } from '../fields';
-import { invalidateTypes } from '../types';
-import { parseCard, parseChat, parseSave, withSuffix } from './format';
+import { allTypes, invalidateTypes } from '../types';
+import { parseCard, parseCategory, parseChat, parseSave, withSuffix } from './format';
 import { mirrorIdle, pauseMirror, scheduleMirror } from './mirror';
-import { importCard, importChatRows } from './sync';
+import { applyCategory, importCard, importChatRows } from './sync';
 import { internalRoot, nameOfUri, Target, yieldUi } from './target';
 
 // ——— Экспорт ———
@@ -40,7 +40,7 @@ export async function exportBackup(onProgress?: (n: number) => void): Promise<st
       if (!name || name.startsWith('.')) continue;
       const path = rel ? `${rel}/${name}` : name;
       if (item instanceof Directory) {
-        if (path === 'Import') continue;
+        if (path === 'Import' || path === 'Backups') continue;
         await walk(item, path);
         continue;
       }
@@ -115,6 +115,17 @@ export async function importBackup(zipUri: string): Promise<ImportResult> {
   );
   invalidateTypes();
   invalidateFields();
+  for (const [p, b] of files) {
+    const m = /^Settings\/categories\/([^/]+\.md)$/i.exec(p);
+    if (!m || m[1] === 'Основа.md') continue;
+    try {
+      const cf = parseCategory(text(b), m[1]);
+      const k = cf.label.trim().toLowerCase();
+      if (!allTypes().some((t) => t.label.toLowerCase() === k || t.plural.toLowerCase() === k)) applyCategory(cf, null);
+    } catch (e) {
+      log('warn', `Бэкап: категория не прочитана ${m[1]}`, e);
+    }
+  }
 
   // Сохранения: папка за папкой
   const saveDirs = new Map<string, Map<string, Uint8Array>>();

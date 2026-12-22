@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { folderAsked, pickFolder, setFolderAsked } from './folder';
 import { startMirror } from './vault/mirror';
 import { ensureInternal, folderCardCount, rebuildFromFolder, scanFolder } from './vault/sync';
+import { migrateIfNeeded } from './vault/migrate';
 import { Target } from './vault/target';
 import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -148,8 +149,13 @@ function askFolderOnce() {
 async function startVault() {
   ensureInternal();
   try {
-    if (freshDb && folderCardCount(Target.current()) > 0) await rebuildFromFolder();
-    else await scanFolder(true);
+    if (freshDb && folderCardCount(Target.current()) > 0) {
+      await rebuildFromFolder();
+      await migrateIfNeeded();
+    } else {
+      await migrateIfNeeded();
+      await scanFolder(true);
+    }
   } catch (e) {
     log('warn', 'Папка Kept не прочиталась при запуске', e);
   }

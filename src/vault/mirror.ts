@@ -4,10 +4,12 @@
 import { db, onChange } from '../db';
 import { log } from '../db/log';
 import { parseCard as parseCardRow, type CardRow } from '../cards';
-import { allFields, valueText, isEmptyValue } from '../fields';
-import { allTypes, getType, typeFields } from '../types';
+import { allFields, getField, isEmptyValue } from '../fields';
+import { toLocalDateTime } from '../lib/dates';
+import { allTypes, getType, typeFields, type CardTypeDef } from '../types';
+import { DISPLAYS, TYPES, TYPE_IDS, displayInfo, displaysOf, legacyDisplay } from '../values';
 import { AGENTS } from './agents';
-import { renderAgent, renderCard, renderChat, renderSave, safeName, type CardFile, type ChatRow } from './format';
+import { renderAgent, renderCard, renderCategory, renderChat, renderSave, safeName, SERVICE_PROPS, type CardFile, type ChatRow } from './format';
 import { Directory, File } from 'expo-file-system';
 import { internalRoot, nameOfUri, relOf, removeUri, Target, yieldUi } from './target';
 
@@ -61,15 +63,11 @@ export function hash(s: string): string {
 export function cardFileOf(r: CardRow): CardFile {
   const c = parseCardRow(r);
   const o = db().getFirstSync<{ dir: string | null }>('SELECT dir FROM originals WHERE id = ?', c.original_id);
+  // Напоминания в файле — по местному времени
   const reminders = db()
     .getAllSync<{ fire_at: string; done: number; auto: number }>('SELECT fire_at, done, auto FROM reminders WHERE card_id = ? ORDER BY fire_at', c.id)
-    .map((x) => ({ at: x.fire_at, done: !!x.done, auto: !!x.auto }));
-  const props: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(c.props)) {
-    if (isEmptyValue(v)) continue;
-    // Файлы внутри Kept пишем путём от корня папки: так ссылка переживёт переустановку
-    props[k] = typeof v === 'string' ? relOf(v) ?? v : v;
-  }
+    .map((x) => ({ at: toLocalDateTime(new Date(x.fire_at)), done: !!x.done, auto: !!x.auto }));
+  const removed = c.props.__removed && typeof c.props.__removed === 'object' ? (c.props.__removed as Record<string, string>) : {};
   return {
     id: c.id,
     title: c.title ?? '',
@@ -78,13 +76,13 @@ export function cardFileOf(r: CardRow): CardFile {
     summary: c.summary,
     save: o?.dir ?? null,
     slot: c.slot ?? 0,
-    date_start: c.date_start,
-    date_end: c.date_end,
-    with_whom: c.with_whom,
-    place_name: c.place_name,
-    address: c.address,
-    lat: c.lat,
-    lon: c.lon,
+    date_start: null,
+    date_end: null,
+    with_whom: null,
+    place_name: null,
+    address: null,
+    lat: null,
+    lon: null,
     tags: c.tags,
     favorite: !!c.favorite,
     hidden: !!c.hidden,
@@ -97,33 +95,73 @@ export function cardFileOf(r: CardRow): CardFile {
     state: c.state,
     created: c.created_at,
     updated: c.updated_at,
-    props,
+    props: {},
+    removed,
+    extra: typeof c.props.__extra === 'string' ? c.props.__extra : null,
   };
 }
 
-function cardText(r: CardRow): string {
+const asText = (v: unknown): string | null => (v === null || v === undefined || v === '' ? null : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v));
+
+export function cardText(r: CardRow): string {
   const file = cardFileOf(r);
   const c = parseCardRow(r);
-  const lines = c.type
-    ? typeFields(getType(c.type))
-        .map((f) => ({ label: f.label, text: valueText(f, c.props[f.key]) }))
-        .filter((x) => x.text)
-    : [];
-  return renderCard(file, lines);
+  const fields = c.type ? typeFields(getType(c.type)) : [];
+  const keys = new Set(fields.map((f) => f.key));
+  const service: Record<string, unknown> = {};
+  const removed = { ...(file.removed ?? {}) };
+  for (const [k, v] of Object.entries(c.props)) {
+    if (keys.has(k) || k.startsWith('__') || isEmptyValue(v)) continue;
+    const def = k in SERVICE_PROPS ? null : getField(k);
+    // Значение поля, которого больше нет в категории, — в «Убранные поля»
+    if (def) removed[def.label] = asText(v) ?? '';
+    // Файлы внутри Kept пишем путём от корня папки: так ссылка переживёт переустановку
+    else service[k] = typeof v === 'string' ? relOf(v) ?? v : v;
+  }
+  return renderCard({ ...file, removed }, fields.map((f) => ({ label: f.label, text: asText(c.props[f.key]) })), service);
 }
 
-const CATEGORIES_HELP = 'Категории карточек. Можно править: название, иконку, поля (key = id поля из fields.json). Kept перечитает файл при следующем запуске.';
+const CATEGORY_ABOUT = 'Категория карточек. Здесь поля и вид каждого поля для всех карточек этой категории. Тип данных следует из вида (список видов — в Settings/displays). Можно править: Kept перечитает файл при следующем запуске.';
+const BASE_ABOUT = 'Основа: поля, которые есть у каждой карточки. Пока только для просмотра, менять их можно будет после MVP.';
+const TYPES_ABOUT = 'Тип данных: как Kept понимает текст в файле карточки. Пока только для просмотра, менять можно будет после MVP.';
+const DISPLAYS_ABOUT = 'Вид: как значение показывается в карточке и что делает тап. Сами виды живут внутри Kept. Пока только для просмотра.';
 const FIELDS_HELP = 'Словарь полей. dtype — тип данных: string, text, number, bool, rating, money, date, period, duration, place, link, person, one_of, many_of, checklist, card_link, file.';
 
-export function settingsFiles(): { key: string; name: string; text: string }[] {
-  const categories = allTypes().map((t) => ({ id: t.id, label: t.label, plural: t.plural, icon: t.icon, color: t.color, has_place: t.hasPlace, fields: t.fields }));
-  const fields = allFields().map((f) => ({ id: f.id, label: f.label, dtype: f.dtype, synonyms: f.synonyms, hint: f.hint ?? undefined, options: f.options ?? undefined, unit: f.unit ?? undefined, display: f.display ?? undefined }));
-  return [
-    { key: 'settings:categories', name: 'categories.json', text: JSON.stringify({ about: CATEGORIES_HELP, version: 1, categories }, null, 2) },
-    { key: 'settings:fields', name: 'fields.json', text: JSON.stringify({ about: FIELDS_HELP, version: 1, fields }, null, 2) },
-    { key: 'settings:spaces', name: 'spaces.json', text: JSON.stringify(DEFAULT_SPACES, null, 2) },
-    { key: 'settings:rules', name: 'rules.json', text: JSON.stringify(DEFAULT_RULES, null, 2) },
+/** Файл настроек. db — пишется из каталога Kept при каждом изменении; factory — заводской, пишется, только если его нет. */
+export type SettingsFile = { key: string; dir: string; name: string; text: string; factory: boolean };
+
+export function categoryText(t: CardTypeDef): string {
+  return renderCategory(
+    { id: t.id, label: t.label, plural: t.plural, icon: t.icon, color: t.color, fields: typeFields(t).map((f) => ({ label: f.label, display: displayInfo(f.display)?.label ?? f.display })) },
+    CATEGORY_ABOUT,
+  );
+}
+
+export function settingsFiles(): SettingsFile[] {
+  const fields = allFields().map((f) => ({ id: f.id, label: f.label, dtype: f.dtype, synonyms: f.synonyms, hint: f.hint ?? undefined, options: f.options ?? undefined, unit: f.unit ?? undefined, display: f.display ? legacyDisplay(f.dtype, f.display) : undefined }));
+  const out: SettingsFile[] = [
+    { key: 'settings:fields', dir: 'Settings', name: 'fields.json', text: JSON.stringify({ about: FIELDS_HELP, version: 2, fields }, null, 2), factory: false },
+    { key: 'settings:spaces', dir: 'Settings', name: 'spaces.json', text: JSON.stringify(DEFAULT_SPACES, null, 2), factory: true },
+    { key: 'settings:rules', dir: 'Settings', name: 'rules.json', text: JSON.stringify(DEFAULT_RULES, null, 2), factory: true },
+    {
+      key: 'base',
+      dir: 'Settings/categories',
+      name: 'Основа.md',
+      text: renderCategory({ id: null, label: 'Основа', plural: null, icon: null, color: null, fields: [{ label: 'Описание', display: 'Абзац' }, { label: 'Теги', display: 'Облачка' }] }, BASE_ABOUT),
+      factory: true,
+    },
   ];
+  for (const t of allTypes()) out.push({ key: `cat:${t.id}`, dir: 'Settings/categories', name: `${safeName(t.label)}.md`, text: categoryText(t), factory: false });
+  for (const id of TYPE_IDS) {
+    const ti = TYPES[id];
+    const text = [`# ${ti.label}`, '', TYPES_ABOUT, '', `- Что это: ${ti.what}`, `- Что можно ввести: ${ti.input}`, `- Формат в файле: ${ti.format}`, `- Что не угадываем: ${ti.unclear}`, `- Виды: ${displaysOf(id).map((d) => d.label).join('; ')}`, `- id: ${id}`, ''].join('\n');
+    out.push({ key: `dtype:${id}`, dir: 'Settings/data-types', name: `${safeName(ti.label)}.md`, text, factory: true });
+  }
+  for (const d of DISPLAYS) {
+    const text = [`# ${d.label}`, '', DISPLAYS_ABOUT, '', `- Тип: ${TYPES[d.dtype].label}`, `- Как выглядит: ${d.looks}`, `- По тапу: ${d.tap}`, `- id: ${d.id}`, ''].join('\n');
+    out.push({ key: `disp:${d.id}`, dir: 'Settings/displays', name: `${safeName(d.label)}.md`, text, factory: true });
+  }
+  return out;
 }
 
 export const DEFAULT_SPACES = {
@@ -236,15 +274,24 @@ async function mirrorPass(t: Target) {
 
   // Настройки и агенты. categories/fields — из базы (это каталог Kept); spaces, rules и агенты — заводские,
   // пишутся, только если файла нет (проверка папки сбрасывает состояние, когда файл надо вернуть).
-  for (const f of settingsFiles()) {
+  const files = settingsFiles();
+  for (const f of files) {
     if (paused) return;
     const sig = hash(f.text);
     const st = getState(f.key);
-    const fromDb = f.key === 'settings:categories' || f.key === 'settings:fields';
-    if (fromDb ? st?.sig === sig : st) continue;
+    if (f.factory ? st : st?.sig === sig) continue;
     await step(f.name, async () => {
-      const w = await t.writeText('Settings', f.name, f.text, st?.uri, 'application/json');
+      const w = await t.writeText(f.dir, f.name, f.text, st?.uri, f.name.endsWith('.json') ? 'application/json' : 'text/markdown');
       putState(f.key, sig, w.name, w.uri, w.mtime, sig, w.size);
+    });
+  }
+  // Удалённые категории: убираем их файлы
+  const live = new Set(files.map((f) => f.key));
+  for (const g of d.getAllSync<{ key: string; uri: string | null }>("SELECT key, uri FROM vault_state WHERE key LIKE 'cat:%'")) {
+    if (live.has(g.key) || paused) continue;
+    await step('удаление категории', async () => {
+      if (g.uri) removeUri(g.uri);
+      dropState(g.key);
     });
   }
   for (const a of AGENTS) {

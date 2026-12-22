@@ -4,6 +4,7 @@ import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Defs, ClipPath, Path, Rect, G } from 'react-native-svg';
 import { Text, TextInput } from './Text';
 import { Icon } from './Icon';
+import { fromLegacy } from '../values';
 import {
   DATA_TYPES,
   displayOf,
@@ -11,6 +12,7 @@ import {
   formatNumber,
   fullDate,
   isEmptyValue,
+  isUnclear,
   parseChecklist,
   parseDuration,
   parseList,
@@ -161,11 +163,24 @@ export function Checklist({ items, onToggle, compact }: { items: CheckItem[]; on
   );
 }
 
+/** Значение не по формату типа: текст как есть и пометка «не понял». */
+export function Unclear({ text, right }: { text: string; right?: boolean }) {
+  const c = useColors();
+  return (
+    <View style={{ alignItems: right ? 'flex-end' : 'flex-start', gap: 3, flexShrink: 1 }}>
+      <Text style={{ color: c.text, fontSize: 15, textAlign: right ? 'right' : 'left' }}>{text}</Text>
+      <Text style={{ color: c.danger, fontSize: 11, fontWeight: '700' }}>не понял</Text>
+    </View>
+  );
+}
+
 /** Красивый показ значения по типу данных и выбранному виду. */
 /** compact — строка в блоке полей карточки: значение справа, плашки светлые и нажимаются (onTap → поиск). */
-export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value: unknown; onChange?: (v: unknown) => void; compact?: boolean; onTap?: (v: string) => void }) {
+export function FieldValue({ f, value, onChange: rawChange, compact, onTap }: { f: F; value: unknown; onChange?: (v: unknown) => void; compact?: boolean; onTap?: (v: string) => void }) {
   const c = useColors();
+  const onChange = rawChange ? (v: unknown) => rawChange(fromLegacy(f.dtype, v, { options: f.options, unit: f.unit })) : undefined;
   if (isEmptyValue(value)) return null;
+  if (isUnclear(f, value)) return <Unclear text={String(value)} right={compact} />;
   const display = displayOf(f);
   if (compact) {
     const strong = [styles.strong, { color: c.text }];
@@ -174,7 +189,7 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
         const p = parseRating(value);
         if (p === null) break;
         if (display === 'stars') return <Stars percent={p} size={16} ink onPick={onChange ? (v) => onChange(v) : undefined} />;
-        const t = valueText(f, p);
+        const t = valueText(f, value);
         const m = /^(.*?)(\s*\/\s*\d+)$/.exec(t);
         return m ? (
           <Text style={strong}>
@@ -244,12 +259,12 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
             <Text style={[styles.big, { color: c.text, fontSize: 18 }]}>{Math.round(p)}%</Text>
           </View>
         );
-      return <Text style={[styles.big, { color: c.text }]}>{valueText(f, p)}</Text>;
+      return <Text style={[styles.big, { color: c.text }]}>{valueText(f, value)}</Text>;
     }
     case 'money': {
       const m = parseMoney(value);
       if (!m) break;
-      return <Text style={[styles.big, { color: c.text }]}>{formatMoney(m, display === 'compact')}</Text>;
+      return <Text style={[styles.big, { color: c.text }]}>{formatMoney(m, display === 'sum_short')}</Text>;
     }
     case 'number': {
       const n = typeof value === 'number' ? value : (parseValue('number', value) as number | null);
@@ -263,7 +278,7 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
     }
     case 'date': {
       if (typeof value !== 'string') break;
-      if (display === 'relative')
+      if (display === 'in_days')
         return (
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
             <Text style={[styles.big, { color: c.text, fontSize: 18 }]}>{relativeDay(value)}</Text>
@@ -275,7 +290,7 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
     case 'period': {
       const p = parsePeriod(value);
       if (!p) break;
-      return <Text style={[styles.text, { color: c.text, fontWeight: '600' }]}>{valueText(f, p)}</Text>;
+      return <Text style={[styles.text, { color: c.text, fontWeight: '600' }]}>{valueText(f, value)}</Text>;
     }
     case 'duration': {
       const m = parseDuration(value);
@@ -283,13 +298,13 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
       return (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Icon name="clock" size={18} color={c.text} />
-          <Text style={[styles.big, { color: c.text, fontSize: 18 }]}>{valueText(f, m)}</Text>
+          <Text style={[styles.big, { color: c.text, fontSize: 18 }]}>{valueText(f, value)}</Text>
         </View>
       );
     }
     case 'bool': {
-      const yes = value === true || parseValue('bool', value) === true;
-      if (display === 'words') return <Text style={[styles.text, { color: c.text, fontWeight: '700' }]}>{yes ? 'Да' : 'Нет'}</Text>;
+      const yes = value === 'да';
+      if (display === 'yesno') return <Text style={[styles.text, { color: c.text, fontWeight: '700' }]}>{yes ? 'Да' : 'Нет'}</Text>;
       return (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={[styles.box, { borderColor: c.text, backgroundColor: yes ? c.lime : 'transparent', width: 24, height: 24, borderRadius: 8 }]}>{yes ? <Icon name="check" size={15} stroke={3} color={c.limeText} /> : null}</View>
@@ -298,14 +313,14 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
       );
     }
     case 'person':
-      return <Person name={String(value)} plain={display === 'plain'} />;
+      return <Person name={String(value)} plain={display === 'person_name'} />;
     case 'one_of': {
       const v = String(parseValue('one_of', value) ?? value);
-      return display === 'plain' ? <Text style={[styles.text, { color: c.text }]}>{v}</Text> : <View style={{ flexDirection: 'row' }}><Pill label={v} /></View>;
+      return display === 'option_text' ? <Text style={[styles.text, { color: c.text }]}>{v}</Text> : <View style={{ flexDirection: 'row' }}><Pill label={v} /></View>;
     }
     case 'many_of': {
       const l = parseList(value);
-      if (display === 'plain') return <Text style={[styles.text, { color: c.text }]}>{l.join(', ')}</Text>;
+      if (display === 'commas') return <Text style={[styles.text, { color: c.text }]}>{l.join(', ')}</Text>;
       return (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
           {l.map((x) => (
@@ -361,6 +376,11 @@ export function FieldValue({ f, value, onChange, compact, onTap }: { f: F; value
 
 /** Правка значения: свой способ ввода для каждого типа данных. */
 export function FieldEditor({ f, value, onChange }: { f: F; value: unknown; onChange: (v: unknown) => void }) {
+  // Редакторы отдают числа, списки, объекты — в файл и базу идёт строгий текст
+  return <FieldEditorInner f={f} value={value} onChange={(v) => onChange(fromLegacy(f.dtype, v, { options: f.options, unit: f.unit }))} />;
+}
+
+function FieldEditorInner({ f, value, onChange }: { f: F; value: unknown; onChange: (v: unknown) => void }) {
   const c = useColors();
   const boxed = useContext(BoxedInputs);
   switch (f.dtype) {
@@ -376,7 +396,7 @@ export function FieldEditor({ f, value, onChange }: { f: F; value: unknown; onCh
         </View>
       );
     case 'bool': {
-      const v = value === true ? true : value === false ? false : null;
+      const v = value === 'да' ? true : value === 'нет' ? false : null;
       return (
         <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 4 }}>
           {[true, false].map((b) => (
@@ -442,7 +462,7 @@ function editText(f: F, v: unknown): string {
   }
   if (f.dtype === 'duration') {
     const m = parseDuration(v);
-    return m === null ? String(v) : valueText({ ...f, display: 'hm' }, m);
+    return m === null ? String(v) : valueText({ ...f, display: 'hm' }, v);
   }
   return typeof v === 'string' || typeof v === 'number' ? String(v) : valueText(f, v);
 }

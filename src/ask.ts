@@ -3,12 +3,13 @@ import { ASK, cardLine } from './ai/ask';
 import type { AiPart } from './ai/provider';
 import { addCorrections, allCards, archiveCard, getCard, searchCards, trashCards, type Card } from './cards';
 import { addReminder, cancelAllFor, syncAutoReminders } from './reminders';
-import { ensureField, findField, getField, parseValue, setFieldDisplay } from './fields';
+import { ensureField, findField, getField, parseValue } from './fields';
+import { displayByLabel, displayInfo } from './values';
 import { formatDateTime, parseLocal } from './lib/dates';
 import { log } from './db/log';
 import { todayContext } from './lib/dates';
 import { provider } from './pipeline';
-import { addTypeField, allTypes, createType, getType, typeExists } from './types';
+import { addTypeField, allTypes, createType, getType, setTypeFieldDisplay, typeExists, typeFields } from './types';
 
 export type Action = {
   kind: 'archive' | 'unarchive' | 'delete' | 'edit' | 'create_type' | 'remind' | 'set_display' | 'add_field';
@@ -80,7 +81,7 @@ function parseAction(a: unknown): Action | null {
 function toCorrection(field: string, value: string): [string, unknown] {
   const v = value.trim();
   if (field === 'tags') return ['tags', v.split(',').map((t) => t.trim()).filter(Boolean)];
-  if (field === 'favorite' || field === 'hidden') return [field, parseValue('bool', v) === true];
+  if (field === 'favorite' || field === 'hidden') return [field, parseValue('bool', v) === 'да'];
   if (EDITABLE.has(field)) return [field, v || null];
   const def = getField(field.replace(/^props\./, '')) ?? findField(field);
   if (!def) return [field, v || null];
@@ -92,7 +93,13 @@ export async function runAction(a: Action): Promise<string> {
   log('info', `Голосовая команда: ${a.kind}`, a);
   if (a.kind === 'set_display') {
     const f = getField(a.fieldId ?? '');
-    if (!f || !setFieldDisplay(f.id, a.display ?? '')) return 'Такого вида показа нет';
+    const info = displayInfo(a.display) ?? displayByLabel(a.display ?? '');
+    if (!f || !info) return 'Такого вида показа нет';
+    // Вид живёт в категории: меняем в категории карточки, без карточки — во всех категориях с этим полем
+    const fromCards = a.cardIds.map((id) => getCard(id)?.type).filter((t): t is string => !!t);
+    const types = (fromCards.length ? [...new Set(fromCards)].map((id) => getType(id)) : allTypes()).filter((t) => typeFields(t).some((x) => x.key === f.id && x.dtype === info.dtype));
+    if (!types.length) return 'Такого вида показа нет';
+    for (const t of types) setTypeFieldDisplay(t.id, f.id, info.id);
     return `«${f.label}» теперь показывается иначе`;
   }
   if (a.kind === 'add_field') {

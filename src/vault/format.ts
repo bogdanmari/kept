@@ -125,7 +125,21 @@ export function withSuffix(name: string, n: number): string {
   return `${m[1]} (${n})${m[2] ?? ''}`;
 }
 
+/** Версия формата файлов: 2 — карточки с разделами, категории файлами, строгие значения (этап 2). */
+export const DATA_FORMAT = 2;
+
 // ——— Карточка ———
+//
+// Файл карточки (этап 2) — обычный Markdown без шапки, это единственная копия данных:
+//   # Название
+//   ## Основное            — Описание, Теги
+//   ## <Категория>         — все поля категории, пустые тоже («- Режиссёр:»)
+//   ## Напоминания         — «- 2026-12-24 19:00», сделанные с «(сделано)»
+//   ## Оригинал            — ссылка на папку сохранения
+//   ## Служебное           — id, категория, избранное, архив, даты…
+//   ## Убранные поля       — значения полей, которые убрали из категории (ничего не теряется)
+// Значение поля: «- Подпись: значение»; многострочное — со следующих строк с отступом в два пробела.
+// Незнакомые разделы Kept не трогает и пишет обратно как были.
 
 export type CardFile = {
   id: string | null;
@@ -154,65 +168,236 @@ export type CardFile = {
   state: string | null;
   created: string | null;
   updated: string | null;
+  /** Значения полей. byLabel: ключи — подписи полей из файла (новый формат), иначе id полей (старый). */
   props: Record<string, unknown>;
+  byLabel?: boolean;
+  /** Убранные поля: подпись → значение. */
+  removed?: Record<string, string>;
+  /** Незнакомые разделы файла, как были. */
+  extra?: string | null;
 };
 
-export type FieldLine = { label: string; text: string };
+export type FieldLine = { label: string; text: string | null };
 
-/** Карточка → текст файла. lines — поля категории уже в читаемом виде (для текста под шапкой). */
-export function renderCard(c: CardFile, lines: FieldLine[] = []): string {
-  const head = renderFront([
+export const SECTION = { main: 'Основное', reminders: 'Напоминания', links: 'Связи', original: 'Оригинал', service: 'Служебное', removed: 'Убранные поля' };
+const KNOWN = new Set(Object.values(SECTION).map((x) => x.toLowerCase()));
+
+/** Служебные значения карточки (не поля категории) и их подписи в «Служебном». */
+export const SERVICE_PROPS: Record<string, string> = {
+  image: 'Обложка',
+  city: 'Город',
+  transcript: 'Расшифровка',
+  clarify: 'Уточнить',
+  entity_kind: 'Что это',
+  link_title: 'Заголовок ссылки',
+  search_query: 'Запрос для поиска',
+  osm_id: 'Точка OSM',
+};
+
+function fieldLine(label: string, value: string | null | undefined): string[] {
+  const v = value ?? '';
+  if (!v.includes('\n')) return [v ? `- ${label}: ${v}` : `- ${label}:`];
+  return [`- ${label}:`, ...v.split('\n').map((l) => (l ? `  ${l}` : ''))];
+}
+
+const yes = (b: boolean) => (b ? 'да' : null);
+
+/**
+ * Карточка → текст файла. fields — поля категории по порядку, со значениями строгим текстом;
+ * service — служебные значения, которые не поля категории (обложка, город…).
+ */
+export function renderCard(c: CardFile, fields: FieldLine[], service: Record<string, unknown> = {}): string {
+  const out: string[] = [`# ${(c.title || 'Без названия').replace(/\n+/g, ' ')}`, ''];
+  out.push(`## ${SECTION.main}`, ...fieldLine('Описание', c.summary), ...fieldLine('Теги', c.tags.length ? c.tags.map((t) => t.replace(/;/g, ',')).join('; ') : null), '');
+  if (c.type_label) {
+    out.push(`## ${c.type_label}`);
+    for (const f of fields) out.push(...fieldLine(f.label, f.text));
+    out.push('');
+  }
+  if (c.reminders.length) {
+    out.push(`## ${SECTION.reminders}`);
+    for (const r of c.reminders) out.push(`- ${r.at.replace('T', ' ').slice(0, 16)}${r.done ? ' (сделано)' : ''}${r.auto ? ' (само)' : ''}`);
+    out.push('');
+  }
+  if (c.save) out.push(`## ${SECTION.original}`, `[${c.save}](../${encodeURI(c.save)}/text.md)`, '');
+  const sv: [string, string | null][] = [
     ['id', c.id],
-    ['title', c.title],
-    ['type', c.type],
-    ['category', c.type_label ?? null],
-    ['summary', c.summary],
-    ['date_start', c.date_start],
-    ['date_end', c.date_end],
-    ['with_whom', c.with_whom],
-    ['place_name', c.place_name],
-    ['address', c.address],
-    ['lat', c.lat],
-    ['lon', c.lon],
-    ['tags', c.tags],
-    ['favorite', c.favorite || null],
-    ['hidden', c.hidden || null],
-    ['expires_at', c.expires_at],
-    ['archived_at', c.archived_at],
-    ['trashed_at', c.trashed_at ?? null],
-    ['reminders', c.reminders],
-    ['fields', c.props],
-    ['entity_ref', c.entity_ref],
-    ['confidence', c.confidence],
-    ['save', c.save],
-    ['slot', c.slot || null],
-    ['state', c.state && c.state !== 'ready' ? c.state : null],
-    ['created', c.created],
-    ['updated', c.updated],
-  ]);
-  const body: string[] = [`# ${c.title || 'Без названия'}`, ''];
-  if (c.type_label) body.push(`*${c.type_label}*`, '');
-  if (c.summary) body.push(c.summary, '');
-  const facts: FieldLine[] = [
-    c.date_start ? { label: 'Когда', text: c.date_end ? `${c.date_start} — ${c.date_end}` : c.date_start } : null,
-    c.with_whom ? { label: 'С кем', text: c.with_whom } : null,
-    c.place_name || c.address ? { label: 'Где', text: [c.place_name, c.address].filter(Boolean).join(', ') } : null,
-    ...lines,
-    c.tags.length ? { label: 'Теги', text: c.tags.map((t) => `#${t.replace(/\s+/g, '_')}`).join(' ') } : null,
-  ].filter((x): x is FieldLine => !!x && !!x.text);
-  for (const f of facts) body.push(`- **${f.label}:** ${f.text.replace(/\n+/g, ' ')}`);
-  if (facts.length) body.push('');
-  if (c.save) body.push(`Оригинал: [${c.save}](../${encodeURI(c.save)}/text.md)`, '');
-  body.push('<!-- Kept читает только шапку между «---». Текст выше собирается сам. -->');
-  return head + '\n' + body.join('\n') + '\n';
+    ['Категория', c.type_label ?? null],
+    ['Избранное', yes(c.favorite)],
+    ['Скрытая', yes(c.hidden)],
+    ['Актуально до', c.expires_at],
+    ['В архиве с', c.archived_at],
+    ['В корзине с', c.trashed_at ?? null],
+  ];
+  for (const [k, v] of Object.entries(service)) {
+    if (v === null || v === undefined || v === '') continue;
+    const label = SERVICE_PROPS[k] ?? `props.${k}`;
+    sv.push([label, typeof v === 'string' ? v : JSON.stringify(v)]);
+  }
+  sv.push(
+    ['Объект', c.entity_ref],
+    ['Уверенность', c.confidence !== null && c.confidence !== undefined ? String(c.confidence) : null],
+    ['Номер в сохранении', c.slot ? String(c.slot) : null],
+    ['Состояние', c.state === 'pending' ? 'разбирается' : c.state === 'error' ? 'ошибка' : null],
+    ['Сохранено', c.created],
+    ['Изменено', c.updated],
+  );
+  out.push(`## ${SECTION.service}`);
+  for (const [k, v] of sv) if (v) out.push(...fieldLine(k, v));
+  out.push('');
+  const removed = Object.entries(c.removed ?? {}).filter(([, v]) => v);
+  if (removed.length) {
+    out.push(`## ${SECTION.removed}`);
+    for (const [k, v] of removed) out.push(...fieldLine(k, v));
+    out.push('');
+  }
+  if (c.extra?.trim()) out.push(c.extra.trim(), '');
+  return out.join('\n');
+}
+
+type Section = { title: string; lines: string[] };
+
+/** Строки «- Подпись: значение» раздела. Значение многострочное, если следующие строки с отступом. */
+export function parseFieldLines(lines: string[]): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  let cur: { label: string; parts: string[]; first: string } | null = null;
+  const flush = () => {
+    if (!cur) return;
+    while (cur.parts.length && !cur.parts[cur.parts.length - 1].trim()) cur.parts.pop();
+    const value = cur.parts.length ? [cur.first, ...cur.parts].filter((x, i) => i > 0 || x).join('\n') : cur.first;
+    out.push({ label: cur.label, value: value.trim() ? value.replace(/\s+$/, '') : '' });
+    cur = null;
+  };
+  for (const raw of lines) {
+    const m = /^[-*]\s+([^:]+?)\s*:(?:\s(.*)|)$/.exec(raw);
+    if (m && !/^\s/.test(raw)) {
+      flush();
+      cur = { label: m[1].trim(), parts: [], first: (m[2] ?? '').trim() };
+      continue;
+    }
+    if (cur && (/^( {2}|\t)/.test(raw) || !raw.trim())) {
+      cur.parts.push(raw.replace(/^( {2}|\t)/, ''));
+      continue;
+    }
+    flush();
+  }
+  flush();
+  return out;
+}
+
+/** Текст файла → карточка. Бросает FormatError, если файл не похож на карточку Kept. */
+export function parseCard(text: string, fileName?: string): CardFile {
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (src.startsWith('---\n')) return parseLegacyCard(src, fileName);
+  const lines = src.split('\n');
+  let title: string | null = null;
+  const pre: string[] = [];
+  const sections: Section[] = [];
+  let cur: Section | null = null;
+  for (const l of lines) {
+    const h1 = /^#\s+(.+?)\s*$/.exec(l);
+    const h2 = /^##\s+(.+?)\s*$/.exec(l);
+    if (h1 && title === null && !sections.length) {
+      title = h1[1];
+      continue;
+    }
+    if (h2) {
+      cur = { title: h2[1], lines: [] };
+      sections.push(cur);
+      continue;
+    }
+    if (cur) cur.lines.push(l);
+    else if (l.trim()) pre.push(l);
+  }
+  const byTitle = (t: string) => sections.find((x) => x.title.toLowerCase() === t.toLowerCase());
+  const service = byTitle(SECTION.service);
+  if (!service && !byTitle(SECTION.main)) throw new FormatError('нет разделов «## Основное» и «## Служебное»');
+  const sv = new Map(parseFieldLines(service?.lines ?? []).map((x) => [x.label.toLowerCase(), x.value]));
+  const get = (k: string) => sv.get(k.toLowerCase())?.trim() || null;
+  const category = get('Категория');
+  const catSection = (category && byTitle(category)) || sections.find((x) => !KNOWN.has(x.title.toLowerCase())) || null;
+  const main = new Map(parseFieldLines(byTitle(SECTION.main)?.lines ?? []).map((x) => [x.label.toLowerCase(), x.value]));
+  const props: Record<string, unknown> = {};
+  if (catSection) for (const f of parseFieldLines(catSection.lines)) if (f.value) props[f.label] = f.value;
+  const removed: Record<string, string> = {};
+  for (const f of parseFieldLines(byTitle(SECTION.removed)?.lines ?? [])) if (f.value) removed[f.label] = f.value;
+  // Служебные значения (обложка, город…) — обратно в props под своими ключами
+  for (const [key, label] of Object.entries(SERVICE_PROPS)) {
+    const v = get(label);
+    if (v) props[`@${key}`] = v;
+  }
+  for (const [k, v] of sv) {
+    if (!k.startsWith('props.') || !v) continue;
+    let val: unknown = v;
+    try {
+      if (/^[[{]/.test(v)) val = JSON.parse(v);
+    } catch {}
+    props[`@${k.slice(6)}`] = val;
+  }
+  const reminders: CardFile['reminders'] = [];
+  for (const l of byTitle(SECTION.reminders)?.lines ?? []) {
+    const m = /^[-*]\s+(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?)(.*)$/.exec(l.trim());
+    if (!m) continue;
+    const at = m[1].replace(' ', 'T');
+    if (isNaN(new Date(at).getTime())) continue;
+    reminders.push({ at: at.length === 10 ? `${at}T09:00` : at, done: /сделано/i.test(m[2]), auto: /само/i.test(m[2]) });
+  }
+  const orig = byTitle(SECTION.original)?.lines.join('\n') ?? '';
+  const save = /\[([^\]]*Saves\/[^\]]+)\]/.exec(orig)?.[1] ?? (/(Saves\/\d{4}-\d{2}\/[^\n)]+?)(?:\/text\.md)?\)/.exec(decodeURIComponentSafe(orig))?.[1] ?? null);
+  const extraSecs = sections.filter((x) => x !== catSection && !KNOWN.has(x.title.toLowerCase()));
+  const extra = [pre.join('\n'), ...extraSecs.map((x) => [`## ${x.title}`, ...x.lines].join('\n').trimEnd())].filter((x) => x.trim()).join('\n\n') || null;
+  const t = (title ?? (fileName ? fileName.replace(/\.md$/i, '') : '')).trim();
+  if (!t) throw new FormatError('нет названия «# …»');
+  const tags = (main.get('теги') ?? '').split(';').map((x) => x.trim().replace(/^#/, '')).filter(Boolean);
+  const isoOrNull = (v: string | null) => (v && !isNaN(new Date(v).getTime()) ? v : null);
+  return {
+    id: get('id'),
+    title: t,
+    type: null,
+    type_label: category ?? catSection?.title ?? null,
+    summary: main.get('описание')?.trim() || null,
+    save,
+    slot: Math.max(0, Math.round(Number(get('Номер в сохранении') ?? 0) || 0)),
+    date_start: null,
+    date_end: null,
+    with_whom: null,
+    place_name: null,
+    address: null,
+    lat: null,
+    lon: null,
+    tags,
+    favorite: get('Избранное') === 'да',
+    hidden: get('Скрытая') === 'да',
+    expires_at: get('Актуально до'),
+    archived_at: isoOrNull(get('В архиве с')),
+    trashed_at: isoOrNull(get('В корзине с')),
+    entity_ref: get('Объект'),
+    confidence: get('Уверенность') !== null && isFinite(Number(get('Уверенность'))) ? Number(get('Уверенность')) : null,
+    reminders,
+    state: get('Состояние') === 'разбирается' ? 'pending' : null,
+    created: get('Сохранено'),
+    updated: get('Изменено'),
+    props,
+    byLabel: true,
+    removed,
+    extra,
+  };
+}
+
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && isFinite(v) ? v : typeof v === 'string' && v.trim() && isFinite(+v) ? +v : null);
 const bool = (v: unknown): boolean => v === true || v === 'true' || v === 'да' || v === 1;
 
-/** Текст файла → карточка. Бросает FormatError, если файл не похож на карточку. */
-export function parseCard(text: string, fileName?: string): CardFile {
+/** Старый формат (до этапа 2): шапка «---». Читается, чтобы перенести старую папку. */
+function parseLegacyCard(text: string, fileName?: string): CardFile {
   const { head } = parseFront(text);
   const props = head.fields && typeof head.fields === 'object' && !Array.isArray(head.fields) ? (head.fields as Record<string, unknown>) : {};
   const title = str(head.title) ?? (fileName ? fileName.replace(/\.md$/i, '') : null);
@@ -252,7 +437,48 @@ export function parseCard(text: string, fileName?: string): CardFile {
     created: str(head.created),
     updated: str(head.updated),
     props,
+    byLabel: false,
+    removed: {},
+    extra: null,
   };
+}
+
+
+// ——— Категория: Settings/categories/<Название>.md ———
+// В файле категории у поля указан только вид («Моя оценка: Звёзды»); тип данных следует из вида.
+
+export type CategoryFile = { id: string | null; label: string; plural: string | null; icon: string | null; color: string | null; fields: { label: string; display: string }[] };
+
+export function renderCategory(c: CategoryFile, about: string): string {
+  const out = [`# ${c.label}`, '', about, '', '## Поля'];
+  for (const f of c.fields) out.push(`- ${f.label}: ${f.display}`);
+  out.push('', `## ${SECTION.service}`);
+  for (const [k, v] of [['id', c.id], ['Во множественном', c.plural], ['Иконка', c.icon], ['Цвет', c.color]] as const) if (v) out.push(`- ${k}: ${v}`);
+  return out.join('\n') + '\n';
+}
+
+export function parseCategory(text: string, fileName?: string): CategoryFile {
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const title = /^#\s+(.+?)\s*$/m.exec(src)?.[1] ?? fileName?.replace(/\.md$/i, '') ?? '';
+  if (!title.trim()) throw new FormatError('нет названия «# …»');
+  const sec = (name: string) => {
+    const m = new RegExp(`^##\\s+${name}\\s*$`, 'mi').exec(src);
+    if (!m) return [] as string[];
+    const rest = src.slice(m.index + m[0].length).split('\n');
+    const end = rest.findIndex((l, i) => i > 0 && /^##\s/.test(l));
+    return rest.slice(1, end < 0 ? undefined : end);
+  };
+  if (!/^##\s+Поля\s*$/mi.test(src)) throw new FormatError('нет раздела «## Поля»');
+  const fields = parseFieldLines(sec('Поля')).map((f) => ({ label: f.label, display: f.value.trim() }));
+  const seen = new Set<string>();
+  for (const f of fields) {
+    if (!f.display) throw new FormatError(`у поля «${f.label}» не указан вид`);
+    const k = f.label.toLowerCase();
+    if (seen.has(k)) throw new FormatError(`поле «${f.label}» указано дважды`);
+    seen.add(k);
+  }
+  const sv = new Map(parseFieldLines(sec(SECTION.service)).map((x) => [x.label.toLowerCase(), x.value.trim()]));
+  return { id: sv.get('id') || null, label: title.trim(), plural: sv.get('во множественном') || null, icon: sv.get('иконка') || null, color: sv.get('цвет') || null, fields };
 }
 
 // ——— Сохранение (оригинал) ———

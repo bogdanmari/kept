@@ -17,10 +17,11 @@ const TAGS = ['кофе', 'выходные', 'подарок', 'работа', 
 
 const pick = <T,>(a: T[], i: number) => a[i % a.length];
 
-export async function generateTestData(n = 300): Promise<number> {
+/** crooked: значения «как в старых сборках» и кривые (оценка 80, длительность в минутах, «1,234.50 $», «от 500», «12.05.2026»). */
+export async function generateTestData(n = 300, crooked = false): Promise<number> {
   const types = {
     place: createType({ id: 'place', label: 'Место', plural: 'Места', icon: 'place', hasPlace: true, fields: [{ id: 'cuisine', label: 'Кухня', dtype: 'many_of' }, { id: 'my_rating', label: 'Моя оценка', dtype: 'rating' }, { id: 'price', label: 'Цена', dtype: 'money' }] }),
-    film: createType({ id: 'film', label: 'Фильм', plural: 'Фильмы', icon: 'film', fields: [{ id: 'director', label: 'Режиссёр', dtype: 'person' }, { id: 'year', label: 'Год', dtype: 'number' }, { id: 'recommended_by', label: 'Кто советовал', dtype: 'person' }] }),
+    film: createType({ id: 'film', label: 'Фильм', plural: 'Фильмы', icon: 'film', fields: [{ id: 'director', label: 'Режиссёр', dtype: 'person' }, { id: 'year', label: 'Год', dtype: 'number' }, { id: 'recommended_by', label: 'Кто советовал', dtype: 'person' }, { id: 'watched', label: 'Посмотрел', dtype: 'date' }, { id: 'length', label: 'Длительность', dtype: 'duration' }] }),
     book: createType({ id: 'book', label: 'Книга', plural: 'Книги', icon: 'book', fields: [{ id: 'author', label: 'Автор', dtype: 'person' }, { id: 'pages', label: 'Страниц', dtype: 'number' }] }),
     shopping: createType({ id: 'shopping', label: 'Покупка', plural: 'Покупки', icon: 'product', fields: [{ id: 'ingredients', label: 'Что купить', dtype: 'checklist' }, { id: 'shop', label: 'Магазин', dtype: 'string' }] }),
     note: createType({ id: 'note', label: 'Заметка', plural: 'Заметки', icon: 'note' }),
@@ -37,11 +38,11 @@ export async function generateTestData(n = 300): Promise<number> {
     if (kind === 0) {
       const name = `${pick(PLACES, i)} ${i}`;
       text = `${name}, сходить с ${pick(PEOPLE, i)}`;
-      card = { type: types.place, title: name, summary: 'Ресторан, сходить', with_whom: pick(PEOPLE, i), place_name: name, address: `ул. Руставели ${i % 40}`, lat: 41.69 + (i % 17) * 0.004, lon: 44.8 + (i % 13) * 0.005, tags: [pick(TAGS, i)], date_start: i % 3 === 0 ? new Date(Date.now() + (i % 30) * 86400_000).toISOString().slice(0, 10) : null, props: { cuisine: ['грузинская'], my_rating: (i % 5) * 20 + 20, price: { amount: 30 + i, currency: 'GEL' } } };
+      card = { type: types.place, title: name, summary: 'Ресторан, сходить', with_whom: pick(PEOPLE, i), place_name: name, address: `ул. Руставели ${i % 40}`, lat: 41.69 + (i % 17) * 0.004, lon: 44.8 + (i % 13) * 0.005, tags: [pick(TAGS, i)], date_start: i % 3 === 0 ? new Date(Date.now() + (i % 30) * 86400_000).toISOString().slice(0, 10) : null, props: { cuisine: crooked && i % 2 ? 'грузинская, европейская' : ['грузинская'], my_rating: crooked && i % 7 === 0 ? '4' : (i % 5) * 20 + 20, price: crooked ? pick(['1,234.50 $', 'от 500', '6 490 ₽', { amount: 30 + i, currency: 'GEL' }, '5 тыс. ₽'], i) : { amount: 30 + i, currency: 'GEL' } } };
     } else if (kind === 1) {
       const name = `${pick(FILMS, i)} ${i}`;
       text = `Посмотреть ${name}`;
-      card = { type: types.film, title: name, summary: 'Посмотреть', tags: ['кино'], props: { director: 'Режиссёр', year: 1990 + (i % 35), recommended_by: pick(PEOPLE, i + 1) } };
+      card = { type: types.film, title: name, summary: 'Посмотреть', tags: ['кино'], props: { director: 'Режиссёр', year: 1990 + (i % 35), recommended_by: crooked ? `${pick(PEOPLE, i + 1)}, ${pick(PEOPLE, i + 2)}` : pick(PEOPLE, i + 1), ...(crooked ? { watched: pick(['12.05.2026', '2026-05-12T19:00', '31.02.2026', 'вчера'], i), length: pick([135, '2 ч 15 мин', 90], i) } : {}) } };
     } else if (kind === 2) {
       const name = `${pick(BOOKS, i)} ${i}`;
       text = `Прочитать ${name}`;
