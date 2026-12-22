@@ -47,12 +47,6 @@ function contextOf(ex: Ex): ChatContext | null {
 const BASE_LABELS: Record<string, string> = {
   title: 'Название',
   summary: 'Коротко',
-  date_start: 'Дата',
-  date_end: 'Дата окончания',
-  with_whom: 'С кем',
-  place_name: 'Место',
-  address: 'Адрес',
-  'props.city': 'Город',
   tags: 'Теги',
   'props.image': 'Фото',
 };
@@ -62,7 +56,7 @@ function TypeTemplate({ id, onDeleted }: { id: string; onDeleted: () => void }) 
   const c = useColors();
   const t = getType(id);
   const [open, setOpen] = useState<string | null>(null);
-  const base = BASE_FIELDS.filter((k) => !['lat', 'lon'].includes(k) && (t.hasPlace || !['place_name', 'address', 'props.city'].includes(k)));
+  const base = BASE_FIELDS;
   const rows: { key: string; label: string; kind?: string; options?: string[] }[] = [
     ...base.map((k) => ({ key: k, label: BASE_LABELS[k] ?? k })),
     ...typeFields(t).map((f) => ({ key: f.key, label: f.label, kind: DATA_TYPES[f.dtype].label, options: f.options?.length ? f.options : undefined })),

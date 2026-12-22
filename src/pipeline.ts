@@ -85,10 +85,7 @@ async function buildInput(o: Original, enr: [string, unknown][]): Promise<AiPart
       if (p.text) lines.push(`Текст страницы (начало): ${p.text.slice(0, 3000)}`);
       if (p.image) enr.push(['props.image', p.image]);
       if (p.title) enr.push(['props.link_title', p.title]);
-      if (p.coords) {
-        enr.push(['lat', p.coords.lat]);
-        enr.push(['lon', p.coords.lon]);
-      }
+      if (p.coords) enr.push(['coords', { lat: p.coords.lat, lon: p.coords.lon, name: p.title ?? null }]);
     } catch (e) {
       lines.push('(Страницу открыть не удалось, опирайся на ссылку и фразу пользователя.)');
       log('warn', `Не удалось открыть ссылку ${o.url}`, errorMessage(e));
@@ -338,10 +335,8 @@ export async function enrich(cardId: string, o?: Original | null) {
       if (!g && c.props.city && c.place_name) g = await geocode(`${c.place_name} ${c.props.city}`);
       if (!g && useNear && c.place_name) g = await geocode(c.place_name, useNear);
       if (g) {
-        setEnrichment(cardId, 'lat', g.lat, 'nominatim');
-        setEnrichment(cardId, 'lon', g.lon, 'nominatim');
+        setEnrichment(cardId, 'coords', { lat: g.lat, lon: g.lon, name: c.place_name ?? g.display.split(',').slice(0, 3).join(',') }, 'nominatim');
         setEnrichment(cardId, 'props.osm_id', g.osmId, 'nominatim');
-        if (!c.address) setEnrichment(cardId, 'address', g.display.split(',').slice(0, 3).join(','), 'nominatim');
       }
     }
   }

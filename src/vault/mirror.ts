@@ -7,7 +7,7 @@ import { parseCard as parseCardRow, type CardRow } from '../cards';
 import { allFields, getField, isEmptyValue } from '../fields';
 import { toLocalDateTime } from '../lib/dates';
 import { allTypes, getType, typeFields, type CardTypeDef } from '../types';
-import { DISPLAYS, TYPES, TYPE_IDS, displayInfo, displaysOf, legacyDisplay } from '../values';
+import { DISPLAYS, TYPES, TYPE_IDS, displayInfo, displaysOf, resolveDisplay } from '../values';
 import { AGENTS } from './agents';
 import { renderAgent, renderCard, renderCategory, renderChat, renderSave, safeName, SERVICE_PROPS, type CardFile, type ChatRow } from './format';
 import { Directory, File } from 'expo-file-system';
@@ -76,13 +76,6 @@ export function cardFileOf(r: CardRow): CardFile {
     summary: c.summary,
     save: o?.dir ?? null,
     slot: c.slot ?? 0,
-    date_start: null,
-    date_end: null,
-    with_whom: null,
-    place_name: null,
-    address: null,
-    lat: null,
-    lon: null,
     tags: c.tags,
     favorite: !!c.favorite,
     hidden: !!c.hidden,
@@ -138,7 +131,7 @@ export function categoryText(t: CardTypeDef): string {
 }
 
 export function settingsFiles(): SettingsFile[] {
-  const fields = allFields().map((f) => ({ id: f.id, label: f.label, dtype: f.dtype, synonyms: f.synonyms, hint: f.hint ?? undefined, options: f.options ?? undefined, unit: f.unit ?? undefined, display: f.display ? legacyDisplay(f.dtype, f.display) : undefined }));
+  const fields = allFields().map((f) => ({ id: f.id, label: f.label, dtype: f.dtype, synonyms: f.synonyms, hint: f.hint ?? undefined, options: f.options ?? undefined, unit: f.unit ?? undefined, display: f.display ? resolveDisplay(f.dtype, f.display) : undefined }));
   const out: SettingsFile[] = [
     { key: 'settings:fields', dir: 'Settings', name: 'fields.json', text: JSON.stringify({ about: FIELDS_HELP, version: 2, fields }, null, 2), factory: false },
     { key: 'settings:spaces', dir: 'Settings', name: 'spaces.json', text: JSON.stringify(DEFAULT_SPACES, null, 2), factory: true },

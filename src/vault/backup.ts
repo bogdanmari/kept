@@ -106,13 +106,6 @@ export async function importBackup(zipUri: string): Promise<ImportResult> {
       typeof f.display === 'string' ? f.display : null, nowIso(),
     ),
   );
-  addSettings('categories.json', 'categories', (c) =>
-    d.runSync(
-      `INSERT OR IGNORE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,'card',?,?,0,?)`,
-      c.id as string, c.label as string, typeof c.plural === 'string' ? c.plural : (c.label as string), typeof c.icon === 'string' ? c.icon : 'tag',
-      typeof c.color === 'string' ? c.color : '#5E7A5A', JSON.stringify(Array.isArray(c.fields) ? c.fields : []), c.has_place ? 1 : 0, nowIso(),
-    ),
-  );
   invalidateTypes();
   invalidateFields();
   for (const [p, b] of files) {

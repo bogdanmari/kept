@@ -4,7 +4,7 @@ import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Defs, ClipPath, Path, Rect, G } from 'react-native-svg';
 import { Text, TextInput } from './Text';
 import { Icon } from './Icon';
-import { fromLegacy } from '../values';
+import { encodeChecklist, encodeList, encodeNumber, type DataType } from '../values';
 import {
   DATA_TYPES,
   displayOf,
@@ -174,11 +174,33 @@ export function Unclear({ text, right }: { text: string; right?: boolean }) {
   );
 }
 
+/**
+ * Что отдают редакторы (звёзды — проценты, да/нет — true/false, списки — массивы, период — {from, to},
+ * дата — «ГГГГ-ММ-ДДTЧЧ:ММ», текст — уже строгое значение) → строгий текст для файла и базы.
+ */
+function strictOf(dtype: DataType, v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'boolean') return v ? 'да' : 'нет';
+  if (typeof v === 'number') return dtype === 'rating' ? encodeNumber(Math.max(0, Math.min(100, v)) / 100) : encodeNumber(v);
+  if (Array.isArray(v)) {
+    if (!v.length) return null;
+    return dtype === 'checklist' ? encodeChecklist(v as CheckItem[]) : encodeList(v.map(String));
+  }
+  if (typeof v === 'object') {
+    const p = v as { from?: string | null; to?: string | null };
+    const a = (p.from ?? '').replace('T', ' ');
+    const b = (p.to ?? '').replace('T', ' ');
+    return a || b ? `${a}/${b}` : null;
+  }
+  const t = String(v);
+  return dtype === 'date' ? t.replace('T', ' ') : t;
+}
+
 /** Красивый показ значения по типу данных и выбранному виду. */
 /** compact — строка в блоке полей карточки: значение справа, плашки светлые и нажимаются (onTap → поиск). */
 export function FieldValue({ f, value, onChange: rawChange, compact, onTap }: { f: F; value: unknown; onChange?: (v: unknown) => void; compact?: boolean; onTap?: (v: string) => void }) {
   const c = useColors();
-  const onChange = rawChange ? (v: unknown) => rawChange(fromLegacy(f.dtype, v, { options: f.options, unit: f.unit })) : undefined;
+  const onChange = rawChange ? (v: unknown) => rawChange(strictOf(f.dtype, v)) : undefined;
   if (isEmptyValue(value)) return null;
   if (isUnclear(f, value)) return <Unclear text={String(value)} right={compact} />;
   const display = displayOf(f);
@@ -377,7 +399,7 @@ export function FieldValue({ f, value, onChange: rawChange, compact, onTap }: { 
 /** Правка значения: свой способ ввода для каждого типа данных. */
 export function FieldEditor({ f, value, onChange }: { f: F; value: unknown; onChange: (v: unknown) => void }) {
   // Редакторы отдают числа, списки, объекты — в файл и базу идёт строгий текст
-  return <FieldEditorInner f={f} value={value} onChange={(v) => onChange(fromLegacy(f.dtype, v, { options: f.options, unit: f.unit }))} />;
+  return <FieldEditorInner f={f} value={value} onChange={(v) => onChange(strictOf(f.dtype, v))} />;
 }
 
 function FieldEditorInner({ f, value, onChange }: { f: F; value: unknown; onChange: (v: unknown) => void }) {

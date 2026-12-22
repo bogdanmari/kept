@@ -13,7 +13,7 @@ import { rebuildFromFolder, vaultBusy } from '../vault/sync';
 import { exportBackup, importBackup, wipeAll } from '../vault/backup';
 import * as Sharing from 'expo-sharing';
 import { File } from 'expo-file-system';
-import { generateTestData } from '../dev';
+import { generateTestData, testOldFolder } from '../dev';
 import { migrateIfNeeded } from '../vault/migrate';
 import { setMeta } from '../db';
 import { useNav } from '../nav';
@@ -314,6 +314,7 @@ export function SettingsScreen() {
                     void generateTestData(300, true)
                       .then(() => setMeta('data_format', '1'))
                       .then(() => migrateIfNeeded())
+                      .then(() => testOldFolder())
                       .then(() => toast({ text: 'Добавлено 300 карточек и перенесено' })),
                 },
                 { text: 'Добавить', onPress: () => void generateTestData(300).then((n) => toast({ text: `Добавлено ${n} тестовых карточек` })) },

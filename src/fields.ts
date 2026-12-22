@@ -5,7 +5,7 @@
 import { db, notifyChange, nowIso } from './db';
 
 export type { DataType } from './values';
-import { DISPLAYS, TYPES, TYPE_IDS, legacyDisplay, displayInfo, fromInput, isValid, decodeRating, decodeMoney, decodeDuration, decodeChecklist, decodeDate, decodePeriod, decodePlace, decodeNumber, decodeBool, splitList, CURRENCY_SIGN, type DataType, type CheckItem, type Ctx } from './values';
+import { DISPLAYS, TYPES, TYPE_IDS, resolveDisplay, displayInfo, fromInput, isValid, decodeRating, decodeMoney, decodeDuration, decodeChecklist, decodeDate, decodePeriod, decodePlace, decodeNumber, decodeBool, splitList, CURRENCY_SIGN, type DataType, type CheckItem, type Ctx } from './values';
 
 type DataTypeInfo = { label: string; hint: string; displays: { id: string; label: string }[] };
 
@@ -155,7 +155,7 @@ export function setFieldDisplay(id: string, display: string): boolean {
 }
 
 export function displayOf(f: Pick<FieldDef, 'dtype' | 'display'>): string {
-  return legacyDisplay(f.dtype, f.display);
+  return resolveDisplay(f.dtype, f.display);
 }
 
 /** Описание словаря для ИИ. */

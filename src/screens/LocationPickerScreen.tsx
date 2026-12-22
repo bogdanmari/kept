@@ -12,19 +12,21 @@ import { currentCoords, lastCoords } from '../location';
 import { useNav } from '../nav';
 import { useColors } from '../theme';
 import { useToast } from '../toast';
+import { decodePlace, encodePlace } from '../values';
 
 /** «Указать на карте»: двигаешь карту под меткой или ищешь адрес строкой, потом «Готово». */
-export function LocationPickerScreen({ cardId }: { cardId: string }) {
+export function LocationPickerScreen({ cardId, field }: { cardId: string; field: string }) {
   const c = useColors();
   const nav = useNav();
   const toast = useToast();
   const insets = useSafeAreaInsets();
   const card = getCard(cardId);
+  const own = typeof card?.props[field] === 'string' ? decodePlace(card.props[field] as string) : null;
   const start: [number, number] =
-    card?.lat != null && card?.lon != null ? [card.lon, card.lat] : lastCoords() ? [lastCoords()!.lon, lastCoords()!.lat] : [44.79, 41.72];
+    own?.lat != null && own?.lon != null ? [own.lon, own.lat] : card?.lat != null && card?.lon != null ? [card.lon, card.lat] : lastCoords() ? [lastCoords()!.lon, lastCoords()!.lat] : [44.79, 41.72];
   const center = useRef<[number, number]>(start);
   const cam = useRef<CameraRef>(null);
-  const [q, setQ] = useState(card?.address ?? card?.place_name ?? '');
+  const [q, setQ] = useState((typeof card?.props[field] === 'string' ? decodePlace(card.props[field] as string)?.name : null) ?? card?.place_name ?? '');
   const [hits, setHits] = useState<GeoHit[]>([]);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -57,13 +59,11 @@ export function LocationPickerScreen({ cardId }: { cardId: string }) {
     const [lon, lat] = center.current;
     try {
       const rev = await reverseGeocode(lat, lon).catch(() => null);
-      const changes: [string, unknown][] = [
-        ['lat', lat],
-        ['lon', lon],
-      ];
-      if (rev?.address) changes.push(['address', rev.address]);
+      // Точка пишется в само поле-место: «Название (широта, долгота)»
+      const cur = typeof card?.props[field] === 'string' ? decodePlace(card.props[field] as string) : null;
+      const name = cur?.name || rev?.name || rev?.address || q.trim() || 'Точка';
+      const changes: [string, unknown][] = [[`props.${field}`, encodePlace({ name, lat, lon })]];
       if (rev?.city) changes.push(['props.city', rev.city]);
-      if (!card?.place_name && rev?.name) changes.push(['place_name', rev.name]);
       addCorrections(cardId, changes);
       toast({ text: 'Место сохранено' });
       nav.pop();

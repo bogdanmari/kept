@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Alert, Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { DTYPE_ICON } from '../components/FieldPicker';
+import { DTYPE_ICON } from '../components/dtypeIcon';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
 import { Text, TextInput } from '../components/Text';

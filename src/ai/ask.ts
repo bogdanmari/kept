@@ -20,7 +20,7 @@ card_ids: id карточек, на которые опирается ответ
 
 КОМАНДЫ. Если человек просит что-то сделать с карточками, заполни action, а сам ничего не делай: приложение покажет, что будет сделано, и спросит «да».
 - «удали …» → kind delete; «в архив / убери / посмотрел / сходил» → archive; «верни из архива» → unarchive.
-- «поменяй / поставь / перенеси / оцени …» → kind edit, changes: поле и новое значение. Поля: title, summary, date_start, date_end, expires_at, with_whom, place_name, address, tags (через запятую), type (id категории), favorite (да/нет — избранное), hidden (да/нет — скрыть), а также любое поле из словаря полей по его id (например my_rating «4/5», price «500 ₽», checklist «пункт; пункт»).
+- «поменяй / поставь / перенеси / оцени …» → kind edit, changes: поле и новое значение. Поля: title, summary, when (когда: дата «2026-05-12» или «2026-05-12 19:00»), where (где: место), with_whom (с кем: люди через «;»), expires_at, tags (через запятую), type (id категории), favorite (да/нет — избранное), hidden (да/нет — скрыть), а также любое поле из словаря полей по его id (например my_rating «4/5», price «500 ₽», checklist «пункт; пункт»).
   Даты в формате YYYY-MM-DD или YYYY-MM-DDTHH:mm, считай от сегодняшней даты из контекста.
 - «напомни …» → kind remind, remind_at (YYYY-MM-DDTHH:mm; если время не названо — 10:00, «вечером» — 19:00) и card_ids, к каким карточкам. Если карточка не ясна из вопроса и контекста, kind none и уточни.
 - «покажи оценку цифрами / звёздами», «цену коротко» → kind set_display: field_id (id поля из словаря) и display (id вида: рейтинг stars, of5, of10, percent, bar; дата in_days, date_full, date_short; период from_to, days; длительность hm, minutes, clock; чек-лист checks, progress; деньги sum, sum_short; число digits, compact, year; да/нет check, yesno; человек person_chip, person_name; список pill, option_text / clouds, commas; ссылка site, url, preview; место address, minimap; строка line, phone; текст paragraph, quote). Меняется в категории карточек из card_ids.
@@ -47,7 +47,7 @@ action.summary: что будет сделано, одной фразой («У�
             items: {
               type: 'object',
               properties: {
-                field: str('Общее поле (title, summary, date_start, date_end, expires_at, with_whom, place_name, address, tags, type, favorite, hidden) или id поля словаря'),
+                field: str('Общее поле (title, summary, when, where, with_whom, expires_at, tags, type, favorite, hidden) или id поля словаря'),
                 value: str('Новое значение; пустая строка = очистить'),
               },
               required: ['field', 'value'],

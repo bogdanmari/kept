@@ -693,7 +693,7 @@ export function CardScreen({ id, embedded, onClose, draft }: { id: string; embed
         <View>
           <TextFieldInput f={ef} value={editTextOf(ef, card.props[ef.key])} onDone={(v) => { setProp(ef, v); setEditing(null); }} />
           {ef.dtype === 'place' ? (
-            <Pressable onPress={() => { setEditing(null); nav.push({ name: 'pickLocation', cardId: card.id }); }} style={{ alignSelf: 'center', padding: 12 }}>
+            <Pressable onPress={() => { setEditing(null); nav.push({ name: 'pickLocation', cardId: card.id, field: ef.key }); }} style={{ alignSelf: 'center', padding: 12 }}>
               <Text style={{ color: c.text, fontWeight: '700' }}>Указать точку на карте</Text>
             </Pressable>
           ) : null}

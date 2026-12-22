@@ -9,7 +9,7 @@ export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'card'; id: string; draft?: boolean }
   | { name: 'capture'; share?: ShareIntent | null; voice?: boolean }
   | { name: 'space'; space: Space }
-  | { name: 'pickLocation'; cardId: string }
+  | { name: 'pickLocation'; cardId: string; field: string }
   | { name: 'settings' }
   | { name: 'help' }
   | { name: 'journal' }

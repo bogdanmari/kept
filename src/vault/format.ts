@@ -149,13 +149,6 @@ export type CardFile = {
   summary: string | null;
   save: string | null;
   slot: number;
-  date_start: string | null;
-  date_end: string | null;
-  with_whom: string | null;
-  place_name: string | null;
-  address: string | null;
-  lat: number | null;
-  lon: number | null;
   tags: string[];
   favorite: boolean;
   hidden: boolean;
@@ -168,9 +161,8 @@ export type CardFile = {
   state: string | null;
   created: string | null;
   updated: string | null;
-  /** Значения полей. byLabel: ключи — подписи полей из файла (новый формат), иначе id полей (старый). */
+  /** Значения полей по подписям из файла; служебные — «@ключ». */
   props: Record<string, unknown>;
-  byLabel?: boolean;
   /** Убранные поля: подпись → значение. */
   removed?: Record<string, string>;
   /** Незнакомые разделы файла, как были. */
@@ -288,7 +280,6 @@ export function parseFieldLines(lines: string[]): { label: string; value: string
 /** Текст файла → карточка. Бросает FormatError, если файл не похож на карточку Kept. */
 export function parseCard(text: string, fileName?: string): CardFile {
   const src = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  if (src.startsWith('---\n')) return parseLegacyCard(src, fileName);
   const lines = src.split('\n');
   let title: string | null = null;
   const pre: string[] = [];
@@ -358,13 +349,6 @@ export function parseCard(text: string, fileName?: string): CardFile {
     summary: main.get('описание')?.trim() || null,
     save,
     slot: Math.max(0, Math.round(Number(get('Номер в сохранении') ?? 0) || 0)),
-    date_start: null,
-    date_end: null,
-    with_whom: null,
-    place_name: null,
-    address: null,
-    lat: null,
-    lon: null,
     tags,
     favorite: get('Избранное') === 'да',
     hidden: get('Скрытая') === 'да',
@@ -378,7 +362,6 @@ export function parseCard(text: string, fileName?: string): CardFile {
     created: get('Сохранено'),
     updated: get('Изменено'),
     props,
-    byLabel: true,
     removed,
     extra,
   };
@@ -394,55 +377,6 @@ function decodeURIComponentSafe(s: string): string {
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && isFinite(v) ? v : typeof v === 'string' && v.trim() && isFinite(+v) ? +v : null);
-const bool = (v: unknown): boolean => v === true || v === 'true' || v === 'да' || v === 1;
-
-/** Старый формат (до этапа 2): шапка «---». Читается, чтобы перенести старую папку. */
-function parseLegacyCard(text: string, fileName?: string): CardFile {
-  const { head } = parseFront(text);
-  const props = head.fields && typeof head.fields === 'object' && !Array.isArray(head.fields) ? (head.fields as Record<string, unknown>) : {};
-  const title = str(head.title) ?? (fileName ? fileName.replace(/\.md$/i, '') : null);
-  if (!title) throw new FormatError('нет названия (title)');
-  const tags = Array.isArray(head.tags) ? head.tags.map(str).filter((x): x is string => !!x) : typeof head.tags === 'string' ? head.tags.split(',').map((x) => x.trim()).filter(Boolean) : [];
-  const reminders = Array.isArray(head.reminders)
-    ? (head.reminders as unknown[])
-        .map((r) => (typeof r === 'string' ? { at: r } : r && typeof r === 'object' ? (r as { at?: unknown; done?: unknown; auto?: unknown }) : null))
-        .filter((r): r is { at: string; done?: unknown; auto?: unknown } => !!r && typeof r.at === 'string' && !isNaN(new Date(r.at).getTime()))
-        .map((r) => ({ at: r.at, done: bool(r.done), auto: r.auto === undefined ? false : bool(r.auto) }))
-    : [];
-  return {
-    id: str(head.id),
-    title,
-    type: str(head.type),
-    type_label: str(head.category),
-    summary: str(head.summary),
-    save: str(head.save),
-    slot: Math.max(0, Math.round(num(head.slot) ?? 0)),
-    date_start: str(head.date_start),
-    date_end: str(head.date_end),
-    with_whom: str(head.with_whom),
-    place_name: str(head.place_name),
-    address: str(head.address),
-    lat: num(head.lat),
-    lon: num(head.lon),
-    tags,
-    favorite: bool(head.favorite),
-    hidden: bool(head.hidden),
-    expires_at: str(head.expires_at),
-    archived_at: str(head.archived_at),
-    trashed_at: str(head.trashed_at),
-    entity_ref: str(head.entity_ref),
-    confidence: num(head.confidence),
-    reminders,
-    state: str(head.state),
-    created: str(head.created),
-    updated: str(head.updated),
-    props,
-    byLabel: false,
-    removed: {},
-    extra: null,
-  };
-}
-
 
 // ——— Категория: Settings/categories/<Название>.md ———
 // В файле категории у поля указан только вид («Моя оценка: Звёзды»); тип данных следует из вида.

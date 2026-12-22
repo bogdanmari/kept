@@ -255,6 +255,12 @@ if scroll_to(r'^Версия$'):
             break
         time.sleep(2)
     note(f'migrate: {log_lines("[vault] migrate")[-1:]} after {epoch() - t_gen:.0f}s')
+    # Перенос старой папки (маленькая тестовая папка): что получилось в файлах
+    for _ in range(15):
+        if log_lines('[vault] old-folder Settings/categories.json'):
+            break
+        time.sleep(2)
+    note('old folder conversion:\n' + '\n'.join(l.split('[vault] ', 1)[-1] for l in log_lines('[vault] old-folder')))
     shot('test-data-added')
 else:
     note('version line not found in settings')

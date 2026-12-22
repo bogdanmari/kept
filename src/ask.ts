@@ -9,7 +9,7 @@ import { formatDateTime, parseLocal } from './lib/dates';
 import { log } from './db/log';
 import { todayContext } from './lib/dates';
 import { provider } from './pipeline';
-import { addTypeField, allTypes, createType, getType, setTypeFieldDisplay, typeExists, typeFields } from './types';
+import { addTypeField, allTypes, createType, ensureTypeField, getType, setTypeFieldDisplay, typeExists, typeFields } from './types';
 
 export type Action = {
   kind: 'archive' | 'unarchive' | 'delete' | 'edit' | 'create_type' | 'remind' | 'set_display' | 'add_field';
@@ -32,8 +32,10 @@ const KINDS = ['archive', 'unarchive', 'delete', 'edit', 'create_type', 'remind'
 
 export type QA = { question: string; answer: string; cardIds: string[]; action?: Action | null };
 
-const EDITABLE = new Set(['title', 'summary', 'date_start', 'date_end', 'expires_at', 'with_whom', 'place_name', 'address', 'tags', 'type', 'favorite', 'hidden']);
-const editable = (f: string) => EDITABLE.has(f) || !!getField(f.replace(/^props\./, '')) || !!findField(f);
+const EDITABLE = new Set(['title', 'summary', 'expires_at', 'tags', 'type', 'favorite', 'hidden']);
+/** «Когда», «Где», «С кем» — поля категории; если у категории их нет, добавляются. */
+const SYSTEM = new Set(['when', 'where', 'with_whom']);
+const editable = (f: string) => EDITABLE.has(f) || SYSTEM.has(f.replace(/^props\./, '')) || !!getField(f.replace(/^props\./, '')) || !!findField(f);
 
 function parseAction(a: unknown): Action | null {
   if (!a || typeof a !== 'object') return null;
@@ -78,14 +80,19 @@ function parseAction(a: unknown): Action | null {
 }
 
 /** Правка из команды → поле карточки и значение в нормальном виде. */
-function toCorrection(field: string, value: string): [string, unknown] {
+function toCorrection(field: string, value: string, type?: string | null): [string, unknown] {
   const v = value.trim();
   if (field === 'tags') return ['tags', v.split(',').map((t) => t.trim()).filter(Boolean)];
   if (field === 'favorite' || field === 'hidden') return [field, parseValue('bool', v) === 'да'];
   if (EDITABLE.has(field)) return [field, v || null];
-  const def = getField(field.replace(/^props\./, '')) ?? findField(field);
+  const k = field.replace(/^props\./, '');
+  if (SYSTEM.has(k)) {
+    const dtype = (type ? typeFields(getType(type)).find((x) => x.key === k)?.dtype : null) ?? (k === 'when' ? 'date' : k === 'where' ? 'place' : 'person');
+    return [`props.${k}`, v ? parseValue(dtype, v) ?? v : null];
+  }
+  const def = getField(k) ?? findField(field);
   if (!def) return [field, v || null];
-  return [`props.${def.id}`, v ? parseValue(def.dtype, v) : null];
+  return [`props.${def.id}`, v ? parseValue(def.dtype, v) ?? v : null];
 }
 
 /** Выполняет команду после «да». Возвращает короткий итог. */
@@ -136,8 +143,13 @@ export async function runAction(a: Action): Promise<string> {
       archiveCard(id, false);
       await syncAutoReminders(id);
     } else {
-      addCorrections(id, a.changes.map(({ field, value }) => toCorrection(field, value)));
-      if (a.changes.some((ch) => ch.field === 'date_start')) await syncAutoReminders(id);
+      const type = getCard(id)?.type;
+      for (const ch of a.changes) {
+        const k = ch.field.replace(/^props\./, '');
+        if (type && SYSTEM.has(k)) ensureTypeField(type, k as 'when' | 'where' | 'with_whom');
+      }
+      addCorrections(id, a.changes.map(({ field, value }) => toCorrection(field, value, type)));
+      if (a.changes.some((ch) => /^(props\.)?when$/.test(ch.field))) await syncAutoReminders(id);
     }
   }
   const n = a.cardIds.length;

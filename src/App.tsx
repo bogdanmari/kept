@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import { folderAsked, pickFolder, setFolderAsked } from './folder';
 import { startMirror } from './vault/mirror';
 import { ensureInternal, folderCardCount, rebuildFromFolder, scanFolder } from './vault/sync';
-import { migrateIfNeeded } from './vault/migrate';
+import { convertOldFolder, migrateIfNeeded } from './vault/migrate';
 import { Target } from './vault/target';
 import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -118,7 +118,7 @@ function Shell() {
             {o.name === 'space' && o.space === 'calendar' && <CalendarScreen />}
             {o.name === 'space' && o.space === 'map' && <MapScreen />}
             {o.name === 'space' && o.space === 'archive' && <ArchiveScreen />}
-            {o.name === 'pickLocation' && <LocationPickerScreen cardId={o.cardId} />}
+            {o.name === 'pickLocation' && <LocationPickerScreen cardId={o.cardId} field={o.field} />}
             {o.name === 'settings' && <SettingsScreen />}
             {o.name === 'search' && <SearchScreen filter={o.filter} />}
             {o.name === 'help' && <HelpScreen />}
@@ -152,6 +152,7 @@ async function startVault() {
   ensureInternal();
   try {
     if (freshDb && folderCardCount(Target.current()) > 0) {
+      await convertOldFolder();
       await rebuildFromFolder();
       await migrateIfNeeded();
     } else {

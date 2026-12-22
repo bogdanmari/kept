@@ -1,7 +1,7 @@
 // Типы карточек = данные, а не код. Все наследуют базовую «Карточку» (общие поля) и добавляют свои.
 import { db, notifyChange, nowIso } from './db';
 import { DATA_TYPE_IDS, ensureField, getField, type DataType, type FieldDef } from './fields';
-import { defaultDisplay, displayInfo, legacyDisplay } from './values';
+import { defaultDisplay, displayInfo, resolveDisplay } from './values';
 
 /** Поле категории = ссылка на поле словаря (key = id поля), его подпись и вид в этой категории. Тип данных следует из вида. */
 export type TypeField = { key: string; label: string; display?: string };
@@ -27,7 +27,7 @@ export type CardTypeDef = {
 };
 
 /** Базовая «Карточка»: поля, которые есть у всех типов. Лежат в отдельных колонках. */
-export const BASE_FIELDS = ['title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'props.city', 'lat', 'lon', 'tags', 'props.image'];
+export const BASE_FIELDS = ['title', 'summary', 'tags', 'props.image'];
 
 /** Запасная категория, если ИИ не назвал свою. Стартовых категорий нет: ИИ заводит их под каждого человека. */
 const NOTE: CardTypeDef = { id: 'note', label: 'Заметка', plural: 'Заметки', icon: 'note', color: '#5E7A5A', parent: 'card', fields: [], hasPlace: false, builtin: false };
@@ -102,7 +102,7 @@ export function createType(input: { id?: string; label: string; plural?: string;
     const key = ensureField({ id: ref, label: label || ref!, dtype, synonyms: f.synonyms, options: f.options, unit: f.unit });
     if (BASE_FIELDS.includes(key) || BASE_FIELDS.includes(`props.${key}`) || fields.some((x) => x.key === key)) continue;
     const def = getField(key);
-    fields.push({ key, label: def?.label ?? label, display: def ? legacyDisplay(def.dtype, def.display) : undefined });
+    fields.push({ key, label: def?.label ?? label, display: def ? resolveDisplay(def.dtype, def.display) : undefined });
     if (fields.length >= 8) break;
   }
   const color = PALETTE[allTypes().length % PALETTE.length];
@@ -129,7 +129,7 @@ export function addTypeField(typeId: string, label: string, dtype?: DataType, di
   const key = ensureField({ label: label.trim(), dtype });
   if (t.fields.some((f) => f.key === key) || BASE_FIELDS.includes(`props.${key}`)) return;
   const def = getField(key);
-  const d = display && displayInfo(display) ? display : def ? legacyDisplay(def.dtype, def.display) : undefined;
+  const d = display && displayInfo(display) ? display : def ? resolveDisplay(def.dtype, def.display) : undefined;
   updateTypeFields(typeId, [...t.fields, { key, label: def?.label ?? label.trim(), display: d }]);
 }
 
@@ -157,7 +157,7 @@ export function typeFields(t: CardTypeDef): ResolvedField[] {
     const def = getField(f.key);
     const base = def ?? { id: f.key, label: f.label, dtype: 'string' as DataType, synonyms: [], options: null };
     const info = displayInfo(f.display);
-    const display = info ? info.id : legacyDisplay(base.dtype, base.display);
+    const display = info ? info.id : resolveDisplay(base.dtype, base.display);
     return { ...base, key: f.key, label: f.label || base.label, display, dtype: displayInfo(display)!.dtype };
   });
 }

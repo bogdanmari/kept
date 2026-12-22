@@ -39,7 +39,7 @@ function originalFor(save: string | null, createdAt: string): string {
 
 const lowName = (x: string | null | undefined) => (x ?? '').trim().toLowerCase().replace(/ё/g, 'е');
 
-/** Новый формат: значения записаны по подписям полей. Переводит их в ключи полей категории. */
+/** В файле значения записаны по подписям полей. Переводит их в ключи полей категории. */
 function byKeys(cf: CardFile): CardFile {
   let type: string | null = null;
   if (cf.type_label) {
@@ -68,7 +68,7 @@ function byKeys(cf: CardFile): CardFile {
   }
   if (Object.keys(removed).length) props.__removed = removed;
   if (cf.extra) props.__extra = cf.extra;
-  return { ...cf, type, props, byLabel: false };
+  return { ...cf, type, props };
 }
 
 /** Кладёт карточку из файла в базу (новую или поверх старой). Файл — уже готовая карточка, правки в нём учтены. */
@@ -77,7 +77,7 @@ export async function importCard(cf: CardFile, resolve: Resolve): Promise<string
   const id = cf.id ?? ulid();
   const now = nowIso();
   const created = cf.created && !isNaN(new Date(cf.created).getTime()) ? cf.created : now;
-  if (cf.byLabel) cf = byKeys(cf);
+  cf = byKeys(cf);
   const props: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(cf.props)) {
     props[k] = typeof v === 'string' && /^Saves\//.test(v) ? resolve(v) ?? v : v;
@@ -170,7 +170,7 @@ type Foreign = Entry & { rel: string };
 
 // ——— Настройки ———
 
-type SettingsKind = 'categories' | 'fields' | 'spaces' | 'rules';
+type SettingsKind = 'fields' | 'spaces' | 'rules';
 
 const SETTINGS: [SettingsKind, string][] = [
   ['fields', 'fields.json'],
@@ -192,20 +192,7 @@ function applySettings(kind: SettingsKind, text: string) {
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) throw new FormatError('ожидался объект { … }');
   const d = db();
-  if (kind === 'categories') {
-    const list = j.categories;
-    if (!Array.isArray(list)) throw new FormatError('нет списка categories');
-    const rows = list.map((c, i) => {
-      if (!c || typeof c.id !== 'string' || typeof c.label !== 'string') throw new FormatError(`категория №${i + 1} без id или label`);
-      const fields = Array.isArray(c.fields) ? c.fields.filter((f: { key?: unknown }) => f && typeof f.key === 'string').map((f: { key: string; label?: unknown }) => ({ key: f.key, label: typeof f.label === 'string' ? f.label : f.key })) : [];
-      return [c.id, c.label, typeof c.plural === 'string' ? c.plural : c.label, typeof c.icon === 'string' ? c.icon : 'tag', typeof c.color === 'string' ? c.color : '#5E7A5A', JSON.stringify(fields), c.has_place ? 1 : 0];
-    });
-    d.withTransactionSync(() => {
-      d.runSync('DELETE FROM card_types');
-      for (const r of rows) d.runSync(`INSERT OR REPLACE INTO card_types(id, label, plural, icon, color, parent, fields, has_place, builtin, created_at) VALUES (?,?,?,?,?,'card',?,?,0,?)`, ...r, nowIso());
-    });
-    invalidateTypes();
-  } else if (kind === 'fields') {
+  if (kind === 'fields') {
     const list = j.fields;
     if (!Array.isArray(list)) throw new FormatError('нет списка fields');
     const rows = list.map((f, i) => {
@@ -248,7 +235,7 @@ function settingsChanged(kind: SettingsKind, name: string, e: Entry, text: strin
     applySettings(kind, text);
     remember(key, 'from-folder', e, text);
     clearIssue(key);
-    return kind === 'categories' || kind === 'fields';
+    return kind === 'fields';
   } catch (err) {
     const reason = err instanceof FormatError ? err.message : errorMessage(err);
     log('warn', `Битый файл настроек ${name}`, reason);
@@ -269,25 +256,8 @@ async function scanSettings(t: Target, foreign: Foreign[]): Promise<boolean> {
   const dir = t.list('Settings');
   const names = new Set(SETTINGS.map(([, n]) => n));
   const dirs = new Set(['agents', 'categories', 'data-types', 'displays']);
-  // Старый файл категорий (папка до этапа 2): читаем один раз, дальше категории живут файлами
-  const legacy = dir.get('categories.json');
-  if (legacy && !legacy.dir) {
-    const hasCats = !!db().getFirstSync("SELECT key FROM vault_state WHERE key LIKE 'cat:%' LIMIT 1");
-    if (!hasCats) {
-      try {
-        applySettings('categories', await readText(legacy.uri));
-        legacySeen = true;
-        changed = true;
-      } catch (err) {
-        log('warn', 'Старый categories.json не прочитан', errorMessage(err));
-      }
-      removeUri(legacy.uri);
-      dropState('settings:categories');
-    } else foreign.push({ ...legacy, rel: 'Settings/categories.json' });
-  }
   for (const e of dir.values()) {
     if (e.dir && dirs.has(e.name)) continue;
-    if (e.name === 'categories.json') continue;
     if (!names.has(e.name) && !ignorable(e.name)) foreign.push({ ...e, rel: `Settings/${e.name}` });
   }
   for (const [kind, name] of SETTINGS) {
@@ -512,9 +482,6 @@ export function vaultBusy() {
   return busy;
 }
 
-/** При пересборке попались файлы старого формата: после неё нужен перенос. */
-let legacySeen = false;
-
 async function readCardsDir(t: Target, resolve: Resolve, foreign: Foreign[], onEach: (i: number, n: number) => void): Promise<number> {
   const entries = [...t.list('Cards').values()].filter((e) => !ignorable(e.name));
   let ok = 0;
@@ -524,7 +491,6 @@ async function readCardsDir(t: Target, resolve: Resolve, foreign: Foreign[], onE
       if (e.dir || !/\.md$/i.test(e.name)) throw new FormatError('не карточка');
       const raw = await readText(e.uri);
       const cf = parseCard(raw, e.name);
-      if (!cf.byLabel) legacySeen = true;
       const id = await importCard(cf, resolve);
       remember(`card:${id}`, cardSig(id), e, raw);
       ok++;
@@ -556,7 +522,6 @@ export async function rebuildFromFolder(): Promise<{ cards: number; broken: numb
     invalidateTypes();
     invalidateFields();
     setMeta('vault_target', t.id);
-    legacySeen = false;
 
     // Настройки и агенты
     await scanSettings(t, foreign);
@@ -619,8 +584,8 @@ export async function rebuildFromFolder(): Promise<{ cards: number; broken: numb
       await yieldUi(8);
     }
     if (t.kind === 'saf') reportForeign(t, foreign);
-    // Папка уже в новом формате: переносить нечего
-    setMeta('data_format', legacySeen ? '1' : String(DATA_FORMAT));
+    // Папка в новом формате (старую переводит migrate.ts до пересборки): переносить нечего
+    setMeta('data_format', String(DATA_FORMAT));
     log('info', `Собрано из папки: карточек ${ok}, непонятных файлов ${foreign.length}, сохранений ${saves}`);
     console.log(`[vault] rebuild cards=${ok} foreign=${foreign.length} saves=${saves}`);
     return { cards: ok, broken: foreign.length, saves };
@@ -731,7 +696,7 @@ async function scanCards(t: Target, foreign: Foreign[]): Promise<boolean> {
           const lost = cf.id ? missing.findIndex((m) => m.key === `card:${cf.id}`) : -1;
           if (lost >= 0) {
             const id = await importCard(cf, resolve);
-            remember(`card:${id}`, cf.byLabel ? cardSig(id) : null, e, raw);
+            remember(`card:${id}`, cardSig(id), e, raw);
             missing.splice(lost, 1);
             adopted = changed = true;
           }
@@ -747,8 +712,7 @@ async function scanCards(t: Target, foreign: Foreign[]): Promise<boolean> {
       if (raw == null) continue;
       const cf = parseCard(raw, e.name);
       await importCard({ ...cf, id }, resolve);
-      // Файл старого формата зеркало перепишет в новом
-      remember(st.key, cf.byLabel ? cardSig(id) : null, e, raw);
+      remember(st.key, cardSig(id), e, raw);
       console.log(`[vault] re-read hand-edited ${e.name}`);
     } catch (err) {
       const reason = err instanceof FormatError ? err.message : errorMessage(err);

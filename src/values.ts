@@ -107,18 +107,9 @@ export function defaultDisplay(dtype: DataType): string {
   return displaysOf(dtype)[0].id;
 }
 
-/** Старые id видов (до этапа 2) → новые. */
-export function legacyDisplay(dtype: DataType, old: string | null | undefined): string {
-  const map: Record<string, Record<string, string>> = {
-    string: { plain: 'line' }, text: { plain: 'paragraph', quote: 'quote' }, number: { plain: 'digits', compact: 'compact' },
-    bool: { check: 'check', words: 'yesno' }, rating: { stars: 'stars', digits5: 'of5', ten: 'of10', percent: 'percent', bar: 'bar' },
-    money: { plain: 'sum', compact: 'sum_short' }, date: { relative: 'in_days', full: 'date_full', short: 'date_short' },
-    period: { range: 'from_to', days: 'days' }, duration: { hm: 'hm', minutes: 'minutes', clock: 'clock' }, place: { line: 'address' },
-    link: { domain: 'site', full: 'url' }, person: { chip: 'person_chip', plain: 'person_name' }, one_of: { chip: 'pill', plain: 'option_text' },
-    many_of: { chips: 'clouds', plain: 'commas' }, checklist: { list: 'checks', progress: 'progress' }, card_link: { row: 'mini_card' }, file: { chip: 'file_name' },
-  };
-  if (old && displayInfo(old)?.dtype === dtype) return old;
-  return (old && map[dtype]?.[old]) || defaultDisplay(dtype);
+/** Вид поля: свой, если он есть и подходит к типу, иначе вид типа по умолчанию. */
+export function resolveDisplay(dtype: DataType, id: string | null | undefined): string {
+  return id && displayInfo(id)?.dtype === dtype ? id : defaultDisplay(dtype);
 }
 
 // ——— Валюты ———
@@ -632,36 +623,4 @@ function itemOf(x: string): CheckItem {
   const s = x.trim().replace(/^[-•*]\s*/, '');
   const done = /^\[(x|х|✓)\]\s*/i.test(s) || /^✓\s*/.test(s);
   return { t: s.replace(/^\[(x|х|✓| )\]\s*/i, '').replace(/^✓\s*/, '').trim(), d: done };
-}
-
-/**
- * Перенос старых значений (до этапа 2): рейтинг в процентах, деньги объектом, длительность в минутах,
- * списки массивами, даты с «T». Строки сначала проверяем строгим форматом, потом понимаем как ввод.
- */
-export function fromLegacy(dtype: DataType, v: unknown, ctx: Ctx = {}): string | null {
-  if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return null;
-  switch (dtype) {
-    case 'rating':
-      if (typeof v === 'number') return encodeNumber(Math.max(0, Math.min(100, v)) / 100);
-      break;
-    case 'duration':
-      if (typeof v === 'number') return encodeDuration(v * 60);
-      break;
-    case 'money':
-      if (isObj(v) && typeof v.amount === 'number') {
-        const c = typeof v.currency === 'string' ? v.currency.trim() : '';
-        const code = /^[A-Z]{3}$/.test(c) ? c : Object.entries(CURRENCY_SIGN).find(([, s]) => s === c)?.[0] ?? null;
-        return encodeMoney({ amount: v.amount, currency: code });
-      }
-      break;
-    case 'date':
-      if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) return v.replace('T', ' ');
-      break;
-    case 'person':
-    case 'many_of':
-      if (typeof v === 'string' && !v.includes(';')) return fromInput(dtype, v, ctx);
-      break;
-  }
-  if (typeof v === 'string' && isValid(dtype, v, ctx)) return v;
-  return fromInput(dtype, v, ctx);
 }

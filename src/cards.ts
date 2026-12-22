@@ -3,7 +3,7 @@ import { ulid } from './lib/ids';
 import { normalizeDate } from './lib/dates';
 import type { CardType } from './theme';
 import { ensureNoteType, ensureTypeField, getType, typeExists, typeFields, type ResolvedField } from './types';
-import { decodeDate, decodePeriod, decodePlace, encodePlace, fromLegacy, isValid, splitList, encodeList } from './values';
+import { decodeDate, decodePeriod, decodePlace, encodePlace, isValid, splitList } from './values';
 import { findField, getField, parseValue } from './fields';
 import { getOriginal } from './originals';
 
@@ -66,7 +66,7 @@ export function parseCard(r: CardRow): Card {
 }
 
 /** Поля, которые человек может поправить. Поля из props пишутся как 'props.<имя>'. */
-export const TOP_FIELDS = ['type', 'title', 'summary', 'date_start', 'date_end', 'with_whom', 'place_name', 'address', 'lat', 'lon', 'tags', 'entity_ref', 'archived_at', 'favorite', 'hidden', 'expires_at', 'trashed_at'] as const;
+export const TOP_FIELDS = ['type', 'title', 'summary', 'tags', 'entity_ref', 'archived_at', 'favorite', 'hidden', 'expires_at', 'trashed_at'] as const;
 
 type Fields = Record<string, unknown> & { props: Props };
 
@@ -99,26 +99,43 @@ export function aiToFields(j: Record<string, unknown>, raw?: Record<string, unkn
       // Ключ — id поля словаря; если ИИ написал название или синоним, находим поле по нему
       const def = own.find((x) => x.key === rawKey) ?? getField(rawKey) ?? findField(rawKey);
       const key = def ? ('key' in def ? (def as { key: string }).key : def.id) : rawKey;
-      const v = def ? parseValue(def.dtype, f.value) : s(f.value);
+      // Непонятное формату не теряем: остаётся текстом, в карточке — с пометкой «не понял»
+      const v = def ? parseValue(def.dtype, f.value) ?? s(f.value) : s(f.value);
       if (v !== null && v !== undefined) props[key] = v;
     }
   }
   const tr = raw ? s(raw.transcript) : null;
   if (tr && !props.transcript) props.transcript = tr;
+  // «Когда», «Где», «С кем» ИИ даёт отдельными ключами — это поля категории when / where / with_whom
   const lat = n(j.lat);
   const lon = n(j.lon);
   const okCoords = lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
+  const ds = s(j.date_start) ? parseValue('date', j.date_start) ?? s(j.date_start) : null;
+  const de = s(j.date_end) ? parseValue('date', j.date_end) ?? s(j.date_end) : null;
+  if ((ds || de) && props.when === undefined) {
+    const period = !!de && de !== ds;
+    ensureTypeField(type, 'when', period ? 'from_to' : undefined);
+    const wantPeriod = typeFields(getType(type)).find((x) => x.key === 'when')?.dtype === 'period';
+    props.when = period || wantPeriod ? `${ds ?? ''}/${de ?? ds ?? ''}` : ds;
+  }
+  const pn = s(j.place_name);
+  const ad = s(j.address);
+  if ((pn || ad || okCoords) && props.where === undefined) {
+    const v = encodePlace({ name: [pn, ad && ad !== pn ? ad : null].filter(Boolean).join(', ') || s(j.title) || 'Точка', lat: okCoords ? lat : null, lon: okCoords ? lon : null });
+    if (v) {
+      ensureTypeField(type, 'where');
+      props.where = v;
+    }
+  }
+  const ww = s(j.with_whom);
+  if (ww && props.with_whom === undefined) {
+    ensureTypeField(type, 'with_whom');
+    props.with_whom = parseValue('person', ww) ?? ww;
+  }
   return {
     type,
     title: s(j.title),
     summary: s(j.summary),
-    date_start: normalizeDate(j.date_start),
-    date_end: normalizeDate(j.date_end),
-    with_whom: s(j.with_whom),
-    place_name: s(j.place_name),
-    address: s(j.address),
-    lat: okCoords ? lat : null,
-    lon: okCoords ? lon : null,
     tags,
     expires_at: normalizeDate(j.expires_at),
     confidence: n(j.confidence),
@@ -134,13 +151,6 @@ export function folderToFields(c: Record<string, unknown>): Fields {
     type: type && typeExists(type) ? type : ensureNoteType(),
     title: s(c.title) ?? '',
     summary: s(c.summary),
-    date_start: normalizeDate(c.date_start),
-    date_end: normalizeDate(c.date_end),
-    with_whom: s(c.with_whom),
-    place_name: s(c.place_name),
-    address: s(c.address),
-    lat: n(c.lat),
-    lon: n(c.lon),
     tags: Array.isArray(c.tags) ? (c.tags as unknown[]).map(s).filter(Boolean) : [],
     expires_at: normalizeDate(c.expires_at),
     archived_at: s(c.archived_at),
@@ -153,59 +163,21 @@ export function folderToFields(c: Record<string, unknown>): Fields {
   };
 }
 
-// ——— Бывшие общие поля «Когда», «Где», «С кем» живут в полях категории ———
-
-const LEGACY_TOP = ['date_start', 'date_end', 'place_name', 'address', 'lat', 'lon', 'with_whom'];
-
-/**
- * ИИ, геокодер и старые правки дают «Когда/Где/С кем» отдельными колонками. Переносим их в поля категории
- * when / where / with_whom (поле добавляется в категорию само). override — колонки, которые человек поправил:
- * они побеждают значение поля.
- */
-function foldLegacy(f: Fields, override: Set<string>) {
+/** Координаты от геокодера или из ссылки: добавляются к первому полю-месту (или к «Где», если места ещё нет). */
+function applyCoords(f: Fields, v: unknown) {
+  const c = v && typeof v === 'object' ? (v as { lat?: unknown; lon?: unknown; name?: unknown }) : null;
+  const lat = n(c?.lat);
+  const lon = n(c?.lon);
+  if (lat === null || lon === null) return;
   const type = f.type as string | null;
-  const has = (k: string) => f.props[k] !== undefined && f.props[k] !== null && f.props[k] !== '';
-  const ds = s(f.date_start);
-  const de = s(f.date_end);
-  if ((ds || de) && (!has('when') || override.has('date_start') || override.has('date_end'))) {
-    const a = ds ? fromLegacy('date', ds) : null;
-    const b = de ? fromLegacy('date', de) : null;
-    const period = b && b !== a;
-    if (type) ensureTypeField(type, 'when', period ? 'from_to' : undefined);
-    const wantPeriod = type ? typeFields(getType(type)).find((x) => x.key === 'when')?.dtype === 'period' : false;
-    f.props.when = period || wantPeriod ? `${a ?? ''}/${b ?? a ?? ''}` : a;
-  }
-  const lat = n(f.lat);
-  const lon = n(f.lon);
-  const pn = s(f.place_name);
-  const ad = s(f.address);
-  if ((pn || ad || (lat !== null && lon !== null)) && (!has('where') || ['place_name', 'address', 'lat', 'lon'].some((k) => override.has(k)))) {
-    const name = [pn, ad && ad !== pn ? ad : null].filter(Boolean).join(', ');
-    const v = encodePlace({ name, lat, lon });
-    if (v) {
-      if (type) ensureTypeField(type, 'where');
-      f.props.where = v;
-    }
-  }
-  const ww = s(f.with_whom);
-  if (ww && (!has('with_whom') || override.has('with_whom'))) {
-    if (type) ensureTypeField(type, 'with_whom');
-    f.props.with_whom = encodeList(ww.split(/\s*[;,]\s*/));
-  }
-}
-
-/** Значения полей категории — строгим текстом. Старые числа/списки/объекты переводим; непонятный текст оставляем как есть. */
-function normalizeProps(f: Fields) {
-  const type = f.type as string | null;
-  if (!type) return;
-  for (const fd of typeFields(getType(type))) {
-    const v = f.props[fd.key];
-    if (v === undefined || v === null || v === '') continue;
-    if (typeof v === 'string') continue;
-    const t = fromLegacy(fd.dtype, v, { options: fd.options, unit: fd.unit });
-    if (t === null) delete f.props[fd.key];
-    else f.props[fd.key] = t;
-  }
+  const fields = type ? typeFields(getType(type)) : [];
+  const fd = fields.find((x) => x.key === 'where' && x.dtype === 'place') ?? fields.find((x) => x.dtype === 'place');
+  const key = fd?.key ?? 'where';
+  const cur = typeof f.props[key] === 'string' ? decodePlace(f.props[key] as string) : null;
+  if (cur && cur.lat !== null) return;
+  const name = cur?.name ?? (s(c?.name) || s(f.title) || 'Точка');
+  if (!fd && type) ensureTypeField(type, 'where');
+  f.props[key] = encodePlace({ name, lat, lon });
 }
 
 /** Колонки для Календаря, Карты, Ленты и списков — из полей категории (первое поле с датой, первое с местом). */
@@ -304,21 +276,18 @@ export function assembleCard(cardId: string) {
   for (const e of enr) {
     const v = e.value === null ? null : JSON.parse(e.value);
     // Дополнения не затирают то, что уже дал ИИ, кроме координат и ссылок на объект
+    if (e.field === 'coords') {
+      applyCoords(f, v);
+      continue;
+    }
     const cur = e.field.startsWith('props.') ? f.props[e.field.slice(6)] : f[e.field];
-    if (cur === null || cur === undefined || cur === '' || ['lat', 'lon', 'entity_ref'].includes(e.field)) applyField(f, e.field, v);
+    if (cur === null || cur === undefined || cur === '' || e.field === 'entity_ref') applyField(f, e.field, v);
   }
-  foldLegacy(f, new Set());
   const corr = d.getAllSync<{ field: string; value: string | null }>(
     'SELECT field, value FROM corrections WHERE card_id = ? ORDER BY created_at ASC, id ASC',
     cardId,
   );
-  const touched = new Set<string>();
-  for (const c of corr) {
-    applyField(f, c.field, c.value === null ? null : JSON.parse(c.value));
-    if (LEGACY_TOP.includes(c.field)) touched.add(c.field);
-  }
-  if (touched.size) foldLegacy(f, touched);
-  normalizeProps(f);
+  for (const c of corr) applyField(f, c.field, c.value === null ? null : JSON.parse(c.value));
   deriveColumns(f);
 
   const now = nowIso();
