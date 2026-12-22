@@ -75,6 +75,23 @@ def bounds(n):
     return a, b, c, d
 
 
+def find_all(pattern):
+    rx = re.compile(pattern, re.I)
+    return [n for n in nodes() if rx.search(n.get('text') or '') or rx.search(n.get('content-desc') or '')]
+
+
+def tap_any(pattern, check, wait=1.5):
+    """Совпадений несколько (экран под оверлеем тоже в дереве): жмём по очереди, пока не появится check."""
+    hits = find_all(pattern)
+    for n in reversed(hits):
+        a, b, c, d = bounds(n)
+        tap_xy((a + c) // 2, (b + d) // 2, wait)
+        if find(check) is not None:
+            return True
+    note(f'tap_any {pattern}: {len(hits)} hits {[bounds(n) for n in hits]}, {check} not shown')
+    return False
+
+
 def find(pattern, attr=('text', 'content-desc'), ns=None):
     # Берём последнее совпадение: экран, открытый поверх, идёт в дереве позже того, что под ним
     rx = re.compile(pattern, re.I)
@@ -404,7 +421,9 @@ if sample and open_all():
         note(f'unclear mark visible: {find("не понял") is not None}; Заметки гостя visible: {find("Заметки гостя") is not None}')
         swipe(W // 2, int(H * 0.75), W // 2, int(H * 0.35), 300, 1.0)
         shot('card-new-scrolled')
-        if tap(r'^Цена$', 1.5, required=False):
+        if find(r'^Цена$') is None:
+            swipe(W // 2, int(H * 0.4), W // 2, int(H * 0.65), 300, 1.0)
+        if find(r'^Цена$') is not None and tap_any(r'^Цена$', r'^Готово$'):
             shot('field-sheet')
             sh('shell', 'input', 'keyevent', '123')
             for _ in range(20):
@@ -443,7 +462,7 @@ if sample and open_all():
         # «Настроить карточку»: вид поля, новое поле, смена типа
         if tap(r'^Ещё$', 1.5, required=False) and tap(r'^Настроить карточку$', 2, required=False):
             shot('setup')
-            if tap(r'^Моя оценка$', 1.5, required=False):
+            if tap_any(r'^Моя оценка$', r'^Как показывать|^Тип данных$'):
                 shot('setup-field')
                 tap(r'^Из десяти$', 1.0, required=False)
                 key(4, 1.0)
@@ -453,7 +472,7 @@ if sample and open_all():
                 tap(r'^Да/нет$', 1.0, required=False)
                 shot('setup-new-field')
                 tap(r'^Галочка$', 1.5, required=False)
-            if tap(r'^Кухня$', 1.5, required=False):
+            if tap_any(r'^Кухня$', r'^Тип данных$'):
                 tap(r'^Тип данных$', 1.5, required=False)
                 shot('setup-type-change')
                 tap(r'^Текст$', 2, required=False)
