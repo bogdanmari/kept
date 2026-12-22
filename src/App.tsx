@@ -5,7 +5,6 @@ import { useEffect, useRef } from 'react';
 import { folderAsked, pickFolder, setFolderAsked } from './folder';
 import { startMirror } from './vault/mirror';
 import { ensureInternal, folderCardCount, rebuildFromFolder, scanFolder } from './vault/sync';
-import { convertOldFolder, migrateIfNeeded } from './vault/migrate';
 import { Target } from './vault/target';
 import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -152,11 +151,8 @@ async function startVault() {
   ensureInternal();
   try {
     if (freshDb && folderCardCount(Target.current()) > 0) {
-      await convertOldFolder();
       await rebuildFromFolder();
-      await migrateIfNeeded();
     } else {
-      await migrateIfNeeded();
       await scanFolder(true);
     }
   } catch (e) {

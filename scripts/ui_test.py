@@ -264,20 +264,10 @@ if scroll_to(r'^Версия$'):
     swipe((a + c) // 2, (b + d) // 2, (a + c) // 2, (b + d) // 2, 2000, 1.5)
     shot('test-data-alert')
     t_gen = epoch()
-    # «Старый формат»: 300 карточек со значениями как в старых сборках и кривыми, потом перенос в новый формат
-    if not tap(r'^(Старый формат|СТАРЫЙ ФОРМАТ)$', 2):
+    if not tap(r'^(Добавить|ДОБАВИТЬ)$', 2):
         note('test data alert not shown')
-    for _ in range(60):
-        if log_lines('[vault] migrate'):
-            break
-        time.sleep(2)
-    note(f'migrate: {log_lines("[vault] migrate")[-1:]} after {epoch() - t_gen:.0f}s')
-    # Перенос старой папки (маленькая тестовая папка): что получилось в файлах
-    for _ in range(15):
-        if log_lines('[vault] old-folder Settings/categories.json'):
-            break
-        time.sleep(2)
-    note('old folder conversion:\n' + '\n'.join(l.split('[vault] ', 1)[-1] for l in log_lines('[vault] old-folder')))
+    time.sleep(8)
+    note(f'test data added after {epoch() - t_gen:.0f}s')
     shot('test-data-added')
 else:
     note('version line not found in settings')

@@ -16,7 +16,7 @@ import { allTypes, createType, deleteType, ensureNoteType, getType, invalidateTy
 import { displayByLabel } from '../values';
 import { restoreReminder, cancelAllFor } from '../reminders';
 import { AGENTS, applyAgent } from './agents';
-import { DATA_FORMAT, FormatError, parseAgent, parseCard, parseCategory, parseChat, parseSave, type CardFile, type CategoryFile } from './format';
+import { FormatError, parseAgent, parseCard, parseCategory, parseChat, parseSave, type CardFile, type CategoryFile } from './format';
 import { processImport } from './inbox';
 import { clearIssue, setIssue, setProgress } from './issues';
 import { cardSig, categoryText, chatSig, dropState, settingsFiles, getState, hash, mirrorIdle, pauseMirror, putState, scheduleMirror, setPrint, type VState } from './mirror';
@@ -584,8 +584,6 @@ export async function rebuildFromFolder(): Promise<{ cards: number; broken: numb
       await yieldUi(8);
     }
     if (t.kind === 'saf') reportForeign(t, foreign);
-    // Папка в новом формате (старую переводит migrate.ts до пересборки): переносить нечего
-    setMeta('data_format', String(DATA_FORMAT));
     log('info', `Собрано из папки: карточек ${ok}, непонятных файлов ${foreign.length}, сохранений ${saves}`);
     console.log(`[vault] rebuild cards=${ok} foreign=${foreign.length} saves=${saves}`);
     return { cards: ok, broken: foreign.length, saves };
