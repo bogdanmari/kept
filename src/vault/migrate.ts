@@ -31,7 +31,7 @@ function oldDisplay(dtype: DataType, old: unknown): string {
   };
   const o = typeof old === 'string' ? old : null;
   if (o && displayInfo(o)?.dtype === dtype) return o;
-  return (o && map[dtype]?.[o]) || defaultDisplay(dtype);
+  return (o && map[dtype]?.[o]) || (dtype === 'date' ? 'date_full' : defaultDisplay(dtype));
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
