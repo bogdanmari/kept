@@ -28,6 +28,7 @@ import { ArchiveScreen } from './screens/ArchiveScreen';
 import { CalendarScreen } from './screens/CalendarScreen';
 import { CaptureScreen } from './screens/CaptureScreen';
 import { CardScreen } from './screens/CardScreen';
+import { CardSetupScreen } from './screens/CardSetupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { JournalScreen } from './screens/JournalScreen';
 import { LocationPickerScreen } from './screens/LocationPickerScreen';
@@ -123,6 +124,7 @@ function Shell() {
             {o.name === 'help' && <HelpScreen />}
             {o.name === 'journal' && <JournalScreen />}
             {o.name === 'photo' && <PhotoScreen cardId={o.cardId} />}
+            {o.name === 'cardSetup' && <CardSetupScreen typeId={o.typeId} />}
             {o.name === 'ask' && <AskScreen />}
             {o.name === 'chat' && <ChatScreen context={o.context} focusId={o.focusId} prefill={o.prefill} onClose={nav.pop} />}
           </ErrorBoundary>

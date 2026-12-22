@@ -27,6 +27,15 @@ def edit(path, fn):
     put(path, fn(cat(path)))
 
 
+def open_all():
+    """Главная листается: «Показать все» в конце недавних."""
+    for _ in range(5):
+        if find(r'^Показать все$') is not None:
+            return tap(r'^Показать все$', 2, required=False)
+        swipe(W // 2, int(H * 0.8), W // 2, int(H * 0.3), 300, 0.8)
+    return tap(r'^Все$', 2, required=False)
+
+
 def shot(name):
     dismiss_system()
     step[0] += 1
@@ -258,7 +267,7 @@ for i in range(6):
     tap_card_timed(f'during mirror #{i + 1}')
     counts.append(len(ls('/sdcard/Documents/Kept/Cards')))
 note(f'card files while tapping: {counts}')
-if tap(r'^Все$', 2, required=False):
+if open_all():
     for i in range(3):
         swipe(W // 2, int(H * 0.8), W // 2, int(H * 0.25), 150, 0.6)
     shot('all-cards-scrolled')
@@ -350,6 +359,8 @@ note(f'warning cards visible: {titles}')
 for i in range(4):
     swipe(int(W * 0.85), int(H * 0.25), int(W * 0.15), int(H * 0.25), 300, 1.2)
     shot(f'carousel-{i + 2}')
+    titles += [n.get('text') for n in nodes() if re.search(r'восстановлен|сброшены', n.get('text') or '')]
+note(f'all warning titles: {sorted(set(titles))}')
 time.sleep(3)
 note(f'after scan: agents={ls(K + "/Settings/agents")} Import={ls(K + "/Import")} root={ls(K)}')
 note('rules.json now:\n' + cat(K + '/Settings/rules.json')[:200])
@@ -379,7 +390,7 @@ else:
 back_home()
 
 # Новая карточка: значение не по формату, правка поля тапом, напоминание, меню ⋯, внешний ИИ
-if sample and tap(r'^Все$', 2, required=False):
+if sample and open_all():
     t = sample[:-3]
     if scroll_to('^' + re.escape(t) + '$', 14):
         tap('^' + re.escape(t) + '$', 2)
@@ -400,8 +411,7 @@ if sample and tap(r'^Все$', 2, required=False):
             key(4, 0.8) if find(r'^Готово$') is not None else None
         else:
             note('Цена row not found')
-        swipe(W // 2, int(H * 0.75), W // 2, int(H * 0.3), 300, 1.0)
-        if tap(r'^Напомнить$', 2, required=False):
+        if scroll_to(r'^Напомнить$', 4) and tap(r'^Напомнить$', 2, required=False):
             shot('reminder-date')
             tap(r'^(OK|ОК)$', 1.5, required=False)
             shot('reminder-time')
@@ -424,6 +434,30 @@ if sample and tap(r'^Все$', 2, required=False):
                 key(4, 1.0)
         else:
             note('more button not found')
+        # «Настроить карточку»: вид поля, новое поле, смена типа
+        if tap(r'^Ещё$', 1.5, required=False) and tap(r'^Настроить карточку$', 2, required=False):
+            shot('setup')
+            if tap(r'^Моя оценка$', 1.5, required=False):
+                shot('setup-field')
+                tap(r'^Из десяти$', 1.0, required=False)
+                key(4, 1.0)
+            if tap(r'^Поле$', 1.5, required=False):
+                text('Parkovka')
+                time.sleep(1)
+                tap(r'^Да/нет$', 1.0, required=False)
+                shot('setup-new-field')
+                tap(r'^Галочка$', 1.5, required=False)
+            if tap(r'^Кухня$', 1.5, required=False):
+                tap(r'^Тип данных$', 1.5, required=False)
+                shot('setup-type-change')
+                tap(r'^Текст$', 2, required=False)
+                shot('setup-converted')
+                note(f'toast: {[n.get("text") for n in nodes() if "теперь" in (n.get("text") or "")]}')
+            shot('setup-after')
+            key(4, 1.2)
+            time.sleep(3)
+            note('Место.md after setup:\n' + cat(K + '/Settings/categories/Место.md')[200:520])
+            shot('card-after-setup')
         time.sleep(2)
         note(f'{sample} after edits:\n' + cat(K + '/Cards/' + sample)[:900])
         key(4, 1.2)
@@ -431,7 +465,7 @@ if sample and tap(r'^Все$', 2, required=False):
 back_home()
 
 # Испорченная карточка: «не разобрана» с «Обновить»
-if broken and tap(r'^Все$', 2, required=False):
+if broken and open_all():
     title = broken[:-3]
     if scroll_to('^' + re.escape(title) + '$', 14):
         tap('^' + re.escape(title) + '$', 2)

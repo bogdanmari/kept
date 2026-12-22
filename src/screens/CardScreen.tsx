@@ -233,6 +233,7 @@ export function CardScreen({ id, embedded, onClose, draft }: { id: string; embed
   const [tagText, setTagText] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [ext, setExt] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const close = onClose ?? nav.pop;
   const top = embedded ? 0 : insets.top;
   useEffect(() => {
@@ -742,7 +743,15 @@ export function CardScreen({ id, embedded, onClose, draft }: { id: string; embed
 
   return (
     <View style={{ flex: 1, backgroundColor: embedded ? c.surface : c.bg }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 60 }} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: insets.bottom + 60 }}
+        keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={64}
+        onScroll={(e) => {
+          const s = e.nativeEvent.contentOffset.y > (images.length ? 165 : 40);
+          if (s !== scrolled) setScrolled(s);
+        }}
+      >
         {header}
         {banners}
         {main}
@@ -802,13 +811,15 @@ export function CardScreen({ id, embedded, onClose, draft }: { id: string; embed
         ) : null}
       </ScrollView>
 
+      {/* Под строкой состояния — подложка, когда карточку прокрутили */}
+      {scrolled && top ? <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: top, backgroundColor: c.bg }} /> : null}
       {editSheet}
       <PopMenu pop={pop} onClose={() => setPop(null)} />
       <ExternalAiSheet cardId={card.id} visible={ext} onClose={() => setExt(false)} />
 
       <Sheet visible={menu} onClose={() => setMenu(false)}>
         {menuRow('external', 'Спросить внешний ИИ', 'отправить карточку в ChatGPT, Claude или другой', () => setExt(true))}
-        {menuRow('sliders', 'Настроить карточку', `поля, порядок и вид для всей категории «${m.label}»`, () => toast({ text: 'Настройка карточки — в следующем пакете' }))}
+        {menuRow('sliders', 'Настроить карточку', `поля, порядок и вид для всей категории «${m.label}»`, () => nav.push({ name: 'cardSetup', typeId: m.id }))}
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
           {panelBtn(card.hidden ? 'eye' : 'eyeoff', card.hidden ? 'Показать' : 'Скрыть', () => {
             set('hidden', !card.hidden);

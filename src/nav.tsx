@@ -14,6 +14,7 @@ export type Overlay = { k?: number; leaving?: boolean } & (
   | { name: 'help' }
   | { name: 'journal' }
   | { name: 'photo'; cardId: string }
+  | { name: 'cardSetup'; typeId: string }
   | { name: 'ask' }
   | { name: 'search'; filter?: string | null }
   | { name: 'chat'; context?: ChatContext | null; focusId?: string | null; prefill?: { text?: string | null; files?: SharedFile[] } | null }
