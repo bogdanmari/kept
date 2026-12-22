@@ -17,7 +17,7 @@ import { applyView } from '../../views/engine';
 import { SearchView } from '../SearchScreen';
 import { HOME_SPACES, SPACES, spaceCounts, type Ex } from './shared';
 
-const RECENT = 8;
+const RECENT = 10;
 const TOP_TYPES = 5;
 /** Кнопка «Все» под недавними, с отступом. */
 const MORE_H = 62;
@@ -83,10 +83,10 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
     [counts],
   );
   const spaceCount = useMemo(() => spaceCounts(), [everything]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Главная не прокручивается: недавних столько, сколько целых строк влезает над нижней плашкой
-  const [areaH, setAreaH] = useState(0);
-  const fit = Math.max(1, Math.min(RECENT, Math.floor((areaH - MORE_H) / ROW_HEIGHT)));
-  const recent = cards.slice(0, areaH ? fit : 0);
+  // Главная листается: около десятка недавних и в конце «Показать все» (не бесконечная лента)
+  const recent = cards.slice(0, RECENT);
+  const scrollY = useRef(0);
+  const headH = useRef(0);
 
   const ribbonProps = {
     horizontal: true,
@@ -99,7 +99,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
     onScrollEndDrag: () => onRibbonTouch(false),
   } as const;
 
-  const expand = (e: Ex, key: keyof typeof secY.current) => onExpand(e, Math.max(0, secY.current[key]));
+  const expand = (e: Ex, key: keyof typeof secY.current) => onExpand(e, Math.max(0, headH.current + secY.current[key] - scrollY.current));
   const openCard = useCallback((id: string) => nav.push({ name: 'card', id }), [nav]);
 
   return (
@@ -113,6 +113,14 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
           <IconButton icon="gear" size={20} onPress={() => nav.push({ name: 'settings' })} />
         </View>
       </View>
+      <ScrollView
+        style={{ flex: 1 }}
+        onLayout={(e) => (headH.current = e.nativeEvent.layout.y)}
+        onScroll={(e) => (scrollY.current = e.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={32}
+        contentContainerStyle={{ paddingBottom: insets.bottom + BAR_H + 16 }}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={{ paddingHorizontal: 16 }}>
         <VaultIssues carousel onTouch={onRibbonTouch} />
       </View>
@@ -153,9 +161,9 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
         </ScrollView>
       </View>
 
-      <View style={{ flex: 1 }} onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>
+      <View onLayout={(e) => (secY.current.recent = e.nativeEvent.layout.y)}>
         {cards.length ? <Label title="Недавнее" /> : null}
-        <View style={{ flex: 1, marginBottom: insets.bottom + BAR_H }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
+        <View>
           {cards.length ? (
             <>
               {recent.map((item) => (
@@ -165,7 +173,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
                 onPress={() => expand({ kind: 'recent' }, 'recent')}
                 style={({ pressed }) => [styles.more, { borderColor: c.line, opacity: pressed ? 0.7 : 1 }]}
               >
-                <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Все</Text>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: c.text }}>Показать все</Text>
                 <Text style={{ fontSize: 14, fontWeight: '600', color: c.textDim }}>{cards.length}</Text>
                 <Icon name="arrow" size={16} stroke={2.4} color={c.text} />
               </Pressable>
@@ -179,6 +187,7 @@ export function HomeMain({ searching, onSearch, onExpand, onRibbonTouch }: {
           )}
         </View>
       </View>
+      </ScrollView>
       {searching ? <SearchView onClose={() => onSearch(false)} /> : null}
     </View>
   );
