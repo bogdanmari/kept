@@ -4,7 +4,8 @@ import { db, getMeta, notifyChange, setMeta } from '../db';
 import { errorMessage, log } from '../db/log';
 import { assembleCard, parseCard as parseCardRow, type CardRow } from '../cards';
 import { isEmptyValue } from '../fields';
-import { allTypes, invalidateTypes, typeFields } from '../types';
+import { allTypes, getType, invalidateTypes, typeFields } from '../types';
+import { fromLegacy } from '../values';
 import { exportBackup } from './backup';
 import { DATA_FORMAT, parseCard } from './format';
 import { setIssue, setProgress } from './issues';
@@ -92,6 +93,13 @@ export async function migrateIfNeeded(): Promise<void> {
         for (const v of Object.values(own.props)) if (typeof v === 'string' && relOf(v)) paths.set(relOf(v)!, v);
         const cf = parseCard(cardText(row));
         cf.id = id;
+        // Старые значения строкой («1,234.50 $», «2026-05-12T19:00», «Аня, Настя») — в строгий формат, если понятно
+        for (const f of own.type ? typeFields(getType(own.type)) : []) {
+          const v = cf.props[f.label];
+          if (typeof v !== 'string') continue;
+          const strict = fromLegacy(f.dtype, v, { options: f.options, unit: f.unit });
+          if (strict) cf.props[f.label] = strict;
+        }
         await importCard(cf, (rel) => paths.get(rel) ?? null);
       } catch (e) {
         failed++;

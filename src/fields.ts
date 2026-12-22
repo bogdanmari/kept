@@ -381,3 +381,19 @@ export function valueText(f: Pick<FieldDef, 'dtype' | 'display' | 'unit'>, v: un
 export function invalidateFields() {
   cache = null;
 }
+
+const MON_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const WEEK_CAP = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+
+/** Подпись напоминания: «Сегодня, 19:00», «Завтра, 10:00», «Пт, 19:00» (неделя вперёд), «28 дек, 19:00» (этот год), «12 янв 2027». */
+export function reminderLabel(at: Date, now = new Date()): string {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((day(at) - day(now)) / 86400_000);
+  const hm = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
+  if (diff === 0) return `Сегодня, ${hm}`;
+  if (diff === 1) return `Завтра, ${hm}`;
+  if (diff === -1) return `Вчера, ${hm}`;
+  if (diff > 1 && diff < 7) return `${WEEK_CAP[at.getDay()]}, ${hm}`;
+  if (at.getFullYear() === now.getFullYear()) return `${at.getDate()} ${MON_SHORT[at.getMonth()]}, ${hm}`;
+  return `${at.getDate()} ${MON_SHORT[at.getMonth()]} ${at.getFullYear()}`;
+}

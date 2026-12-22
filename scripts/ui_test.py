@@ -18,6 +18,15 @@ def sh(*a, check=False):
     return r.stdout
 
 
+def put(path, text):
+    """Записывает файл на устройство целиком (правки с кириллицей в sed на Android не срабатывают)."""
+    subprocess.run(['adb', 'shell', f'cat > {q(path)}'], input=text, text=True, capture_output=True)
+
+
+def edit(path, fn):
+    put(path, fn(cat(path)))
+
+
 def shot(name):
     dismiss_system()
     step[0] += 1
@@ -310,10 +319,11 @@ sh('shell', f"echo '{{ broken json' > {K}/Settings/rules.json")
 sh('shell', f"echo '{{ old json' > {K}/Settings/categories.json")
 # Значение не по формату, правка категории, битая категория, правка заводской «Основы», старая карточка
 if sample:
-    sh('shell', f"sed -i 's/^- Моя оценка: .*/- Моя оценка: 12 из 10/' {q(K + '/Cards/' + sample)}")
+    edit(K + '/Cards/' + sample, lambda t: re.sub(r'(?m)^- Моя оценка:.*$', '- Моя оценка: 12 из 10', t))
     note(f'value edited in {sample}')
-sh('shell', f"sed -i '/^## Поля/a - Заметки гостя: Абзац' {q(K + '/Settings/categories/Место.md')}")
-sh('shell', f"sed -i 's/^- Автор: .*/- Автор: Непонятный вид/' {q(K + '/Settings/categories/Книга.md')}")
+edit(K + '/Settings/categories/Место.md', lambda t: t.replace('## Поля\n', '## Поля\n- Заметки гостя: Абзац\n'))
+edit(K + '/Settings/categories/Книга.md', lambda t: re.sub(r'(?m)^- Автор:.*$', '- Автор: Непонятный вид', t))
+note('Место.md edited:\n' + cat(K + '/Settings/categories/Место.md')[200:420])
 sh('shell', f"echo '- Лишнее: Абзац' >> {q(K + '/Settings/categories/Основа.md')}")
 sh('shell', f"echo 'правка' >> {q(K + '/Settings/displays/Звёзды.md')}")
 OLD = '---\nid: 01OLDCARD00000000000000000\ntitle: Старая карточка\ntype: film\ncategory: Фильм\nsummary: Из старой папки\ndate_start: 2026-05-12\nwith_whom: Аня, Гоча\nplace_name: Кинотеатр Амирани\ntags: [\"кино\"]\nfields:\n  year: 1999\n  my_rating: 80\n  length: 135\ncreated: 2026-05-01T10:00:00.000Z\nupdated: 2026-05-01T10:00:00.000Z\n---\n\n# Старая карточка\n'
@@ -368,13 +378,54 @@ else:
     note('no Импортировать button')
 back_home()
 
-# Карточка со значением не по формату: «не понял»
+# Новая карточка: значение не по формату, правка поля тапом, напоминание, меню ⋯, внешний ИИ
 if sample and tap(r'^Все$', 2, required=False):
     t = sample[:-3]
     if scroll_to('^' + re.escape(t) + '$', 14):
         tap('^' + re.escape(t) + '$', 2)
-        shot('unclear-value-card')
+        shot('card-new')
         note(f'unclear mark visible: {find("не понял") is not None}; Заметки гостя visible: {find("Заметки гостя") is not None}')
+        swipe(W // 2, int(H * 0.75), W // 2, int(H * 0.35), 300, 1.0)
+        shot('card-new-scrolled')
+        if tap(r'^Цена$', 1.5, required=False):
+            shot('field-sheet')
+            sh('shell', 'input', 'keyevent', '123')
+            for _ in range(20):
+                sh('shell', 'input', 'keyevent', '67')
+            text('6490 RUB')
+            time.sleep(1)
+            shot('field-sheet-typed')
+            note(f'parsed hint: {[n.get("text") for n in nodes() if "понял" in (n.get("text") or "").lower()]}')
+            tap(r'^Готово$', 1.5, required=False)
+            key(4, 0.8) if find(r'^Готово$') is not None else None
+        else:
+            note('Цена row not found')
+        swipe(W // 2, int(H * 0.75), W // 2, int(H * 0.3), 300, 1.0)
+        if tap(r'^Напомнить$', 2, required=False):
+            shot('reminder-date')
+            tap(r'^(OK|ОК)$', 1.5, required=False)
+            shot('reminder-time')
+            tap(r'^(OK|ОК)$', 2, required=False)
+            note(f'reminder chips: {[n.get("text") for n in nodes() if re.match(r"^(Сегодня|Завтра|Вчера|Пн|Вт|Ср|Чт|Пт|Сб|Вс|\d+ )", n.get("text") or "")]}')
+            shot('reminder-added')
+        else:
+            note('Напомнить not found')
+        swipe(W // 2, int(H * 0.8), W // 2, int(H * 0.25), 300, 1.0)
+        shot('card-bottom')
+        note(f'bottom texts: {[n.get("text") for n in nodes() if n.get("text")][:40]}')
+        for _ in range(3):
+            swipe(W // 2, int(H * 0.3), W // 2, int(H * 0.85), 250, 0.6)
+        if tap(r'^Ещё$', 1.5, required=False):
+            shot('card-menu')
+            if tap(r'^Спросить внешний ИИ$', 1.5, required=False):
+                shot('external-ai')
+                key(4, 1.0)
+            else:
+                key(4, 1.0)
+        else:
+            note('more button not found')
+        time.sleep(2)
+        note(f'{sample} after edits:\n' + cat(K + '/Cards/' + sample)[:900])
         key(4, 1.2)
     key(4, 1.2)
 back_home()

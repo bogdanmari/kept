@@ -118,6 +118,8 @@ export function createType(input: { id?: string; label: string; plural?: string;
 /** Правка структуры типа применяется ко всем карточкам этого типа. Значения полей у карточек остаются свои. */
 export function updateTypeFields(typeId: string, fields: TypeField[]) {
   db().runSync('UPDATE card_types SET fields = ? WHERE id = ?', JSON.stringify(fields), typeId);
+  // Файлы карточек категории перепишутся: поля, их порядок и «Убранные поля» в них поменялись
+  db().runSync("UPDATE vault_state SET sig = NULL WHERE key IN (SELECT 'card:' || id FROM cards WHERE type = ?) AND sig != 'broken'", typeId);
   cache = null;
   notifyChange();
 }

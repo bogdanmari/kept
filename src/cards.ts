@@ -507,6 +507,47 @@ export function relatedCards(card: Card, limit = 6): { card: Card; reason: strin
   return out;
 }
 
+export type RelatedGroup = { name: string; filter: string; count: number; cards: Card[] };
+
+/** «Связанное» по причинам: люди, места, варианты из списков, теги; у каждой группы — сколько всего таких карточек. */
+export function relatedGroups(card: Card, maxGroups = 5, perGroup = 8): RelatedGroup[] {
+  const d = db();
+  const groups: RelatedGroup[] = [];
+  const live = 'trashed_at IS NULL AND hidden = 0 AND id != ?';
+  const same = d.getAllSync<CardRow>(`SELECT * FROM cards WHERE original_id = ? AND ${live} ORDER BY slot`, card.original_id, card.id);
+  if (same.length) groups.push({ name: 'Из того же сохранения', filter: '', count: same.length, cards: same.slice(0, perGroup).map(parseCard) });
+  const seen = new Set<string>();
+  const values: string[] = [];
+  const add = (v: string | null | undefined) => {
+    const t = (v ?? '').trim();
+    const k = t.toLowerCase();
+    if (t.length < 2 || t.length > 60 || seen.has(k)) return;
+    seen.add(k);
+    values.push(t);
+  };
+  const fields = card.type ? typeFields(getType(card.type)) : [];
+  for (const kind of ['person', 'place', 'one_of', 'many_of'] as const) {
+    for (const f of fields) {
+      if (f.dtype !== kind) continue;
+      const v = card.props[f.key];
+      if (typeof v !== 'string') continue;
+      if (kind === 'place') add(decodePlace(v)?.name ?? null);
+      else for (const x of splitList(v)) add(x);
+    }
+  }
+  for (const t of card.tags) add(t);
+  for (const v of values) {
+    if (groups.length >= maxGroups) break;
+    const like = `%${v.replace(/[%_]/g, '')}%`;
+    const where = `${live} AND archived_at IS NULL AND (props LIKE ? OR tags LIKE ? OR with_whom LIKE ? OR place_name LIKE ?)`;
+    const count = d.getFirstSync<{ n: number }>(`SELECT COUNT(*) n FROM cards WHERE ${where}`, card.id, like, like, like, like)?.n ?? 0;
+    if (!count) continue;
+    const rows = d.getAllSync<CardRow>(`SELECT * FROM cards WHERE ${where} ORDER BY created_at DESC LIMIT ?`, card.id, like, like, like, like, perGroup);
+    groups.push({ name: v, filter: v, count, cards: rows.map(parseCard) });
+  }
+  return groups;
+}
+
 export function allTags(): string[] {
   const rows = db().getAllSync<{ tags: string | null }>('SELECT tags FROM cards WHERE tags IS NOT NULL AND trashed_at IS NULL');
   const m = new Map<string, number>();
